@@ -268,7 +268,9 @@ function loadCatalogCache() {
     if (c.categories) state.categories = c.categories;
   } catch (_) {}
 }
-function xhrSendBlob(url, blob, mime, token) {
+async function xhrSendBlob(url, blob, mime, token) {
+  // Gửi byte thô trong bộ nhớ, không gửi File/Blob gắn với đĩa của iPhone.
+  const bytes = await blob.arrayBuffer();
   // XMLHttpRequest gửi Blob ổn định trên iPhone hơn fetch; có tiến độ
   // và giới hạn 90 giây để không treo ở trạng thái Đang gửi.
   return new Promise((resolve, reject) => {
@@ -295,7 +297,7 @@ function xhrSendBlob(url, blob, mime, token) {
       'Không kết nối được Google Drive ở bước tải ảnh lên (mạng bị chặn). Kiểm tra mạng rồi bấm Gửi lại.'));
     xhr.ontimeout = () => reject(new Error(
       'Tải ảnh lên quá 90 giây không xong. Kiểm tra mạng rồi bấm Gửi lại.'));
-    xhr.send(blob);
+    xhr.send(bytes);
   });
 }
 async function driveUpload(meta, blob) {
@@ -604,8 +606,15 @@ async function init() {
       'Trên iPhone: quét mã QR, chờ trang tải xong trong <b>Safari</b> → chạm <b>Chia sẻ</b> (hình vuông có mũi tên lên) → <b>Thêm vào MH chính</b> → <b>Thêm</b>. Sau đó mở biểu tượng <b>Ảnh thi công</b> như một ứng dụng, không cần quét mã lại.';
   }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) {}
+  // Không dùng service worker: WebKit trên iPhone có lỗi gửi file rỗng/
+  // treo khi trang bị service worker điều khiển (laptop Chrome không bị).
+  // Gỡ bản đã cài trước đây và xoá cache cũ để điện thoại chạy bản mới.
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('service-worker.js').catch(() => {});
+    navigator.serviceWorker.getRegistrations()
+      .then(regs => regs.forEach(r => r.unregister())).catch(() => {});
+  }
+  if (window.caches) {
+    caches.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(() => {});
   }
   if (state.token) { refreshCatalog(false); processQueue(); }
 }

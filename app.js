@@ -174,11 +174,16 @@ async function ensureToken(interactive) {
 // ---------- Drive API ----------
 async function driveFetch(url, opts = {}) {
   const token = await ensureToken(false);
-  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  // iPhone (Safari/Chrome iOS) có thể huỷ fetch tải file lớn khi kèm
+  // AbortSignal, nên bước tải ảnh lên không dùng signal/hẹn giờ huỷ.
+  const useSignal = !opts.noSignal && typeof AbortController !== 'undefined';
+  const ctrl = useSignal ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+  const fetchOpts = Object.assign({}, opts);
+  delete fetchOpts.noSignal;
   let res;
   try {
-    res = await fetch(url, Object.assign({}, opts, {
+    res = await fetch(url, Object.assign(fetchOpts, {
       headers: Object.assign({ Authorization: `Bearer ${token}` }, opts.headers || {}),
       signal: ctrl ? ctrl.signal : undefined
     }));
@@ -264,12 +269,27 @@ function loadCatalogCache() {
   } catch (_) {}
 }
 async function driveUpload(meta, blob) {
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-  form.append('file', blob, meta.name || 'file');
-  const res = await driveFetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',
-    { method: 'POST', body: form });
+  // Tải lên theo phiên (resumable) thay cho FormData multipart: iPhone
+  // chặn/huỷ multipart kèm file HEIC lớn, còn cách này gửi thẳng Blob.
+  const mime = meta.mimeType || blob.type || 'application/octet-stream';
+  const init = await driveFetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json; charset=UTF-8',
+        'X-Upload-Content-Type': mime,
+        'X-Upload-Content-Length': String(blob.size || 0)
+      },
+      body: JSON.stringify(meta)
+    });
+  const sessionUrl = init.headers.get('Location') || init.headers.get('location');
+  if (!sessionUrl) throw new Error('Drive không cấp phiên tải lên, bấm Gửi lại.');
+  const res = await driveFetch(sessionUrl, {
+    method: 'PUT', noSignal: true,
+    headers: { 'Content-Type': mime },
+    body: blob
+  });
   return res.json();
 }
 async function sha256Hex(blob) {

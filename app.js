@@ -9,7 +9,7 @@ const state = {
   token: '', tokenExp: 0, email: '',
   projects: [], categories: {},
   rootId: '', inboxId: '',
-  processing: false, deferredInstall: null
+  processing: false, deferredInstall: null, step: ''
 };
 function readConfigCookie() {
   try {
@@ -185,7 +185,7 @@ async function driveFetch(url, opts = {}) {
   } catch (e) {
     throw new Error(e && e.name === 'AbortError'
       ? 'Gửi quá lâu không phản hồi (45 giây). Kiểm tra mạng rồi bấm Gửi lại.'
-      : 'Không kết nối được Google Drive. Kiểm tra mạng rồi bấm Gửi lại.');
+      : `Không kết nối được Google Drive ở bước ${state.step || 'gửi'} (${(e && e.name) || 'lỗi'}: ${(e && e.message) || e}). Kiểm tra mạng rồi bấm Gửi lại.`);
   } finally { if (timer) clearTimeout(timer); }
   if (res.status === 401) {
     state.token = ''; state.tokenExp = 0; saveToken(); renderAuth();
@@ -266,7 +266,7 @@ function loadCatalogCache() {
 async function driveUpload(meta, blob) {
   const form = new FormData();
   form.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
-  form.append('file', blob);
+  form.append('file', blob, meta.name || 'file');
   const res = await driveFetch(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name',
     { method: 'POST', body: form });
@@ -291,11 +291,13 @@ async function processQueue() {
   }
   state.processing = true;
   try {
+    state.step = 'tìm thư mục hộp đến';
     await ensureFolders();
     for (const item of items) {
       try {
         item.status = 'sending'; item.error = '';
         await queuePut(item); renderQueue();
+        state.step = item.kind === 'record' ? 'gửi bản ghi' : 'tải ảnh lên';
         if (item.kind === 'record') {
           await driveUpload({
             name: item.fileName, parents: [state.inboxId], mimeType: 'application/json',

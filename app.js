@@ -268,28 +268,55 @@ function loadCatalogCache() {
     if (c.categories) state.categories = c.categories;
   } catch (_) {}
 }
-async function driveUpload(meta, blob) {
-  // Tải lên theo phiên (resumable) thay cho FormData multipart: iPhone
-  // chặn/huỷ multipart kèm file HEIC lớn, còn cách này gửi thẳng Blob.
-  const mime = meta.mimeType || blob.type || 'application/octet-stream';
-  const init = await driveFetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json; charset=UTF-8',
-        'X-Upload-Content-Type': mime,
-        'X-Upload-Content-Length': String(blob.size || 0)
-      },
-      body: JSON.stringify(meta)
-    });
-  const sessionUrl = init.headers.get('Location') || init.headers.get('location');
-  if (!sessionUrl) throw new Error('Drive không cấp phiên tải lên, bấm Gửi lại.');
-  const res = await driveFetch(sessionUrl, {
-    method: 'PUT', noSignal: true,
-    headers: { 'Content-Type': mime },
-    body: blob
+function xhrSendBlob(url, blob, mime, token) {
+  // XMLHttpRequest gửi Blob ổn định trên iPhone hơn fetch; có tiến độ
+  // và giới hạn 90 giây để không treo ở trạng thái Đang gửi.
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('Content-Type', mime);
+    xhr.timeout = 90000;
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        toast(`Đang tải ảnh lên Drive… ${Math.round(e.loaded * 100 / e.total)}%`);
+      }
+    };
+    xhr.onload = () => {
+      let j = {};
+      try { j = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+      if (xhr.status >= 200 && xhr.status < 300) resolve(j);
+      else if (xhr.status === 401) {
+        state.token = ''; state.tokenExp = 0; saveToken(); renderAuth();
+        reject(new Error('Phiên Google đã hết hạn, chạm Đăng nhập để tiếp tục gửi.'));
+      } else reject(new Error('Drive: ' + ((j.error && j.error.message) || `HTTP ${xhr.status}`)));
+    };
+    xhr.onerror = () => reject(new Error(
+      'Không kết nối được Google Drive ở bước tải ảnh lên (mạng bị chặn). Kiểm tra mạng rồi bấm Gửi lại.'));
+    xhr.ontimeout = () => reject(new Error(
+      'Tải ảnh lên quá 90 giây không xong. Kiểm tra mạng rồi bấm Gửi lại.'));
+    xhr.send(blob);
   });
+}
+async function driveUpload(meta, blob) {
+  // Gửi thẳng nội dung file trước, gắn tên/thư mục/thông tin sau.
+  // Tránh FormData và phiên resumable vì iPhone treo ở hai cách đó.
+  const mime = meta.mimeType || blob.type || 'application/octet-stream';
+  const token = await ensureToken(false);
+  const created = await xhrSendBlob(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id',
+    blob, mime, token);
+  if (!created.id) throw new Error('Drive không trả mã file sau khi tải lên, bấm Gửi lại.');
+  const patch = { name: meta.name || 'file' };
+  if (meta.appProperties) patch.appProperties = meta.appProperties;
+  const parent = meta.parents && meta.parents[0];
+  const res = await driveFetch(
+    `https://www.googleapis.com/drive/v3/files/${created.id}?fields=id,name` +
+    (parent ? `&addParents=${encodeURIComponent(parent)}&removeParents=root` : ''),
+    {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch)
+    });
   return res.json();
 }
 async function sha256Hex(blob) {
@@ -325,6 +352,12 @@ async function processQueue() {
           }, new Blob([JSON.stringify(item.record)], { type: 'application/json' }));
         } else {
           const m = item.meta;
+          const blob = item.data
+            ? new Blob([item.data], { type: item.mime || 'application/octet-stream' })
+            : item.blob;
+          if (!blob || !blob.size) {
+            throw new Error('Ảnh chờ cũ trên điện thoại đã hỏng dữ liệu. Hãy xoá mục chờ đó và chọn lại ảnh.');
+          }
           await driveUpload({
             name: item.name, parents: [state.inboxId],
             mimeType: item.mime || 'application/octet-stream',
@@ -334,7 +367,7 @@ async function processQueue() {
               bfDate: m.date, bfTakenAt: m.takenAt,
               bfNote: String(m.note || '').slice(0, 100), bfHash: m.hash || ''
             }
-          }, item.blob);
+          }, blob);
           // Sidecar đầy đủ metadata (note dài, tên gốc) để laptop đối chiếu.
           await driveUpload({
             name: `bf-photo-${m.photoId}.json`, parents: [state.inboxId],
@@ -411,7 +444,7 @@ async function renderQueue() {
       : `${it.meta.projectCode} · ${it.meta.categoryName} · ${it.name}`;
     const st = it.status === 'error' ? 'Lỗi, sẽ thử lại'
       : it.status === 'sending' ? 'Đang gửi…' : 'Đang chờ';
-    return `<li><span>${label}${it.error ? `<br><small>${it.error}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''}">${st}</span></li>`;
+    return `<li><span>${label}${it.error ? `<br><small>${it.error}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''}">${st}</span><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">✕</button></li>`;
   }).join('');
 }
 async function addPhotos(files) {
@@ -429,9 +462,12 @@ async function addPhotos(files) {
     if (file.size > 50 * 1024 * 1024) { toast(`Ảnh ${file.name} vượt quá 50 MB.`); continue; }
     const parts = dateParts(file.lastModified || Date.now());
     const photoId = uid();
+    // Lưu nội dung ảnh dạng byte thô: iPhone làm hỏng Blob/File khi
+    // cất vào IndexedDB rồi đọc lại, khiến bước tải lên treo/lỗi mạng.
+    const data = await file.arrayBuffer();
     await queuePut({
       id: photoId, kind: 'photo', name: file.name, mime: file.type || '',
-      size: file.size, blob: file, status: 'waiting', error: '',
+      size: file.size, data, status: 'waiting', error: '',
       createdAt: Date.now() + added,
       meta: {
         photoId, projectCode: proj.code, projectName: proj.name,
@@ -528,6 +564,12 @@ function bind() {
   $('camera-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('retry-btn').addEventListener('click', processQueue);
+  $('queue-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('.queue-del');
+    if (!btn) return;
+    await queueDelete(btn.dataset.id).catch(() => {});
+    renderQueue();
+  });
   $('refresh-btn').addEventListener('click', () => refreshCatalog(true));
   window.addEventListener('online', () => { renderNet(); processQueue(); });
   window.addEventListener('offline', renderNet);

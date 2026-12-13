@@ -405,6 +405,7 @@ async function processQueue() {
           }, new Blob([JSON.stringify(Object.assign({ type: 'photo' }, m))],
             { type: 'application/json' }));
         }
+        logSent(item);
         await queueDelete(item.id);
       } catch (err) {
         item.status = 'error'; item.error = err.message;
@@ -460,6 +461,31 @@ function renderCategories() {
     if (sel.value) localStorage.setItem('bfph-last-category', sel.value);
   } catch (_) {}
 }
+function sentLog() {
+  try { return JSON.parse(localStorage.getItem('bfph-sent-log') || '[]'); }
+  catch (_) { return []; }
+}
+function logSent(item) {
+  if (!item || item.kind !== 'photo') return;
+  const m = item.meta || {};
+  const log = sentLog();
+  log.unshift({ name: item.name, projectCode: m.projectCode, projectName: m.projectName,
+    categoryName: m.categoryName, date: m.date, sentAt: Date.now() });
+  try { localStorage.setItem('bfph-sent-log', JSON.stringify(log.slice(0, 100))); } catch (_) {}
+}
+function renderSent() {
+  const log = sentLog();
+  const today = new Date().toDateString();
+  const todayCount = log.filter(x => new Date(x.sentAt).toDateString() === today).length;
+  $('sent-summary').textContent = log.length
+    ? `Đã gửi ${log.length} ảnh từ máy này (hôm nay ${todayCount} ảnh).`
+    : 'Chưa gửi ảnh nào từ máy này.';
+  $('sent-list').innerHTML = log.slice(0, 20).map(x => {
+    const d = String(x.date || '').split('-').reverse().join('/');
+    const t = new Date(x.sentAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    return `<li><span>✓ ${x.name}<br><small>${x.projectCode} ${x.projectName || ''} → ${x.categoryName} → ${d}</small></span><span class="st">Đã gửi ${t}</span></li>`;
+  }).join('');
+}
 async function renderQueue() {
   const items = await queueAll().catch(() => []);
   const sum = queueSummary(items);
@@ -471,26 +497,33 @@ async function renderQueue() {
       ? (it.record.type === 'project'
           ? `Dự án mới: ${it.record.project.code} — ${it.record.project.name}`
           : `Hạng mục mới: ${it.record.category.name}`)
-      : `${it.meta.projectCode} · ${it.meta.categoryName} · ${it.name}`;
+      : `${it.meta.projectCode} → ${it.meta.categoryName} → ${String(it.meta.date || '').split('-').reverse().join('/')} · ${it.name}`;
     const st = it.status === 'error' ? 'Lỗi, sẽ thử lại'
       : it.status === 'sending' ? 'Đang gửi…' : 'Đang chờ';
     return `<li><span>${label}${it.error ? `<br><small>${it.error}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''}">${st}</span><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">✕</button></li>`;
   }).join('');
+  renderSent();
 }
 async function heicToJpegBytes(file) {
   // Windows không xem trước được HEIC của iPhone, nên chuyển sang JPG
-  // ngay trên điện thoại trước khi xếp hàng gửi.
-  const bmp = await createImageBitmap(file);
-  const canvas = document.createElement('canvas');
-  canvas.width = bmp.width; canvas.height = bmp.height;
-  canvas.getContext('2d').drawImage(bmp, 0, 0);
-  if (bmp.close) bmp.close();
-  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-  const b64 = dataUrl.split(',')[1] || '';
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return bytes.buffer;
+  // ngay trên điện thoại. Dùng thẻ <img> của Safari giải mã HEIC
+  // (createImageBitmap trên iOS không đọc được HEIC).
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+    canvas.getContext('2d').drawImage(img, 0, 0);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const b64 = dataUrl.split(',')[1] || '';
+    if (!b64) throw new Error('canvas trống');
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+    return bytes.buffer;
+  } finally { URL.revokeObjectURL(url); }
 }
 async function addPhotos(files) {
   const proj = selectedProject();
@@ -517,7 +550,7 @@ async function addPhotos(files) {
         data = await heicToJpegBytes(file);
         name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
         mime = 'image/jpeg';
-      } catch (_) { /* không chuyển được thì gửi bản gốc như cũ */ }
+      } catch (err) { toast('Không chuyển được ảnh HEIC sang JPG: ' + err.message); }
     }
     await queuePut({
       id: photoId, kind: 'photo', name, mime,
@@ -594,6 +627,10 @@ function bind() {
     toast(`Đã tạo dự án ${proj.code}, sẽ đồng bộ về laptop.`);
     renderQueue(); processQueue();
   });
+  $('toggle-category').addEventListener('click', () => {
+    $('category-form').hidden = !$('category-form').hidden;
+    if (!$('category-form').hidden) $('new-category').focus();
+  });
   $('add-category').addEventListener('click', async () => {
     const proj = selectedProject();
     const name = $('new-category').value.trim().slice(0, 80);
@@ -614,6 +651,7 @@ function bind() {
     renderCategories();
     $('category-select').value = cat.id;
     $('new-category').value = '';
+    $('category-form').hidden = true;
     toast(`Hạng mục: ${cat.name}`);
     renderQueue(); processQueue();
   });

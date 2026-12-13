@@ -61,9 +61,10 @@
     <label>Hạng mục
       <select id="category-select"></select>
     </label>
-    <div class="row">
+    <button id="toggle-category" class="btn ghost" type="button">+ Tạo hạng mục mới</button>
+    <div class="row" id="category-form" hidden>
       <input id="new-category" maxlength="80" placeholder="Tên hạng mục mới, vd: Dầm sàn tầng 3">
-      <button id="add-category" class="btn ghost" type="button">+ Hạng mục</button>
+      <button id="add-category" class="btn main" type="button">Tạo hạng mục</button>
     </div>
     <label>Ghi chú (không bắt buộc)
       <input id="note" maxlength="200" placeholder="Vd: Đổ bê tông trục 3–5">
@@ -84,6 +85,10 @@
     </div>
     <p id="queue-summary" class="muted">Không có ảnh nào đang chờ.</p>
     <ul id="queue-list"></ul>
+    <h2 style="margin-top:14px">Đã gửi</h2>
+    <p id="sent-summary" class="muted">Chưa gửi ảnh nào từ máy này.</p>
+    <ul id="sent-list"></ul>
+    <p class="muted">Ảnh đã gửi nằm trên Google Drive (hộp đến), laptop mở BuildFlow có mạng sẽ tự tải về đúng Dự án → Hạng mục → Ngày chụp rồi xoá bản trên Drive.</p>
     <p class="muted">Mất mạng: ảnh nằm trong hàng chờ trên máy, có mạng tự gửi tiếp. Trên iPhone, hãy giữ ứng dụng mở tới khi gửi xong nếu ảnh nhiều/lớn, vì iOS có thể giới hạn lưu trữ và chạy nền.</p>
   </section>
 

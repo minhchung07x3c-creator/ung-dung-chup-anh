@@ -143,9 +143,37 @@ function loadGoogleIdentity() {
     setTimeout(() => reject(new Error('Chưa tải được thư viện đăng nhập Google (cần mạng lần đầu).')), 15000);
   });
 }
+function parseOAuthReturn() {
+  // Đăng nhập kiểu chuyển trang trên iPhone: Google trả token ở phần #.
+  if (!location.hash || location.hash.length < 2) return;
+  const p = new URLSearchParams(location.hash.slice(1));
+  const token = p.get('access_token');
+  if (token) {
+    state.token = token;
+    state.tokenExp = Date.now() + Number(p.get('expires_in') || 3599) * 1000;
+    saveToken();
+  }
+  history.replaceState(null, '', location.pathname + location.search);
+}
 async function requestToken(interactive) {
   if (!state.config.clientId) {
     throw new Error('Thiếu Web Client ID. Hãy dán Web Client ID ở ô phía trên (chỉ một lần).');
+  }
+  if (interactive && isIOS()) {
+    // Ứng dụng màn hình chính trên iPhone không dùng được cửa sổ đăng
+    // nhập bật lên và không chung phiên với Safari/QR, nên chuyển thẳng
+    // sang trang Google rồi quay lại ứng dụng với phiên mới.
+    const redirectUri = location.origin + location.pathname;
+    const url = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({
+      client_id: state.config.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'token',
+      scope: DRIVE_SCOPE,
+      include_granted_scopes: 'true',
+      prompt: 'select_account'
+    }).toString();
+    location.href = url;
+    return new Promise(() => {}); // trang sắp chuyển đi
   }
   await loadGoogleIdentity();
   return new Promise((resolve, reject) => {
@@ -596,6 +624,7 @@ function renderNet() {
     : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
 }
 async function init() {
+  parseOAuthReturn();
   loadToken();
   loadCatalogCache();
   bind();

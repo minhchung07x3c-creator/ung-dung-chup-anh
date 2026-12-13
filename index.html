@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh thi công">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -76,7 +76,14 @@
     </div>
     <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" hidden>
     <input id="gallery-input" type="file" accept="image/*,.heic,.heif" multiple hidden>
-    <p class="muted">Ảnh iPhone dạng HEIC/HEIF vẫn nhận và tải lên được. Ảnh tự gửi lên Google Drive rồi đồng bộ về laptop theo Dự án → Hạng mục → Ngày.</p>
+    <p class="muted">Chụp/chọn nhiều ảnh vào khu Ảnh sắp gửi, xem lại và xoá ảnh không muốn gửi. Chỉ khi bấm Gửi mới tải lên Drive. Ảnh đi theo Dự án/Hạng mục đang chọn lúc bấm Gửi.</p>
+    <div id="staging" hidden>
+      <div class="row between"><h2 id="staging-title">Ảnh sắp gửi</h2>
+      <button id="clear-staged" class="btn ghost" type="button">Xoá tất cả</button></div>
+      <div id="staging-list"></div>
+      <button id="send-staged" class="btn main big" type="button">Gửi ảnh</button>
+      <p class="muted">Đổi Dự án/Hạng mục ở trên thì các ảnh này sẽ gửi theo lựa chọn mới khi bấm Gửi.</p>
+    </div>
   </section>
 
   <section class="card">
@@ -96,6 +103,6 @@
   <button id="refresh-btn" class="btn ghost wide" type="button">↻ Cập nhật danh sách dự án/hạng mục từ laptop</button>
   <p id="toast" role="status"></p>
 </main>
-<script src="app.js"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

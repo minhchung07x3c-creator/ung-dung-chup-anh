@@ -9,7 +9,7 @@ const state = {
   token: '', tokenExp: 0, email: '',
   projects: [], categories: {},
   rootId: '', inboxId: '',
-  processing: false, deferredInstall: null, step: ''
+  processing: false, deferredInstall: null, step: '', staged: [], sendTotal: 0, sendDone: 0
 };
 function readConfigCookie() {
   try {
@@ -358,6 +358,30 @@ async function sha256Hex(blob) {
   } catch (_) { return ''; }
 }
 // ---------- Gửi hàng chờ ----------
+async function resetStuckSending() {
+  // iOS đóng/treo app giữa lúc gửi: mục 'sending' dở dang phải về chờ
+  // gửi lại khi mở app, thay vì kẹt mãi. Đang gửi thật thì không đụng.
+  if (state.processing) return;
+  try {
+    const items = await queueAll();
+    for (const it of items) {
+      if (it.status === 'sending') {
+        it.status = 'waiting'; it.error = '';
+        await queuePut(it);
+      }
+    }
+  } catch (_) {}
+}
+async function resumeAutoSync() {
+  // Mở app/quay lại foreground: tự gửi hàng chờ còn tồn và cập nhật
+  // danh sách dự án/hạng mục nếu còn token, không cần bấm gì.
+  await resetStuckSending();
+  renderQueue();
+  if (state.token && state.tokenExp > Date.now() + 60000) {
+    refreshCatalog(false);
+    processQueue();
+  }
+}
 async function processQueue() {
   if (state.processing || !navigator.onLine) { renderQueue(); return; }
   const items = queueOrder(await queueAll().catch(() => []));
@@ -367,6 +391,9 @@ async function processQueue() {
     renderAuth(); renderQueue(); return;
   }
   state.processing = true;
+  state.sendTotal = items.length;
+  state.sendDone = 0;
+  renderQueue();
   try {
     state.step = 'tìm thư mục hộp đến';
     await ensureFolders();
@@ -407,6 +434,7 @@ async function processQueue() {
         }
         logSent(item);
         await queueDelete(item.id);
+        state.sendDone += 1;
       } catch (err) {
         item.status = 'error'; item.error = err.message;
         await queuePut(item).catch(() => {});
@@ -490,7 +518,9 @@ async function renderQueue() {
   const items = await queueAll().catch(() => []);
   const sum = queueSummary(items);
   $('queue-summary').textContent = sum.total
-    ? `${sum.photos} ảnh + ${sum.total - sum.photos} bản ghi đang chờ (${(sum.bytes / 1048576).toFixed(1)} MB). ${navigator.onLine ? 'Đang gửi…' : 'Đang mất mạng, có mạng sẽ tự gửi.'}`
+    ? (state.processing
+      ? `Đang gửi ${Math.min(state.sendDone + 1, state.sendTotal || sum.total)}/${state.sendTotal || sum.total} — giữ app mở tới khi xong; nếu đóng app, mở lại sẽ tự gửi tiếp.`
+      : `${sum.photos} ảnh + ${sum.total - sum.photos} bản ghi đang chờ (${(sum.bytes / 1048576).toFixed(1)} MB). ${navigator.onLine ? 'Sẽ tự gửi khi có phiên đăng nhập.' : 'Đang mất mạng, có mạng sẽ tự gửi.'}`)
     : 'Không có ảnh nào đang chờ. Ảnh đã gửi sẽ tự về laptop khi mở BuildFlow.';
   $('queue-list').innerHTML = items.map(it => {
     const label = it.kind === 'record'
@@ -525,12 +555,26 @@ async function heicToJpegBytes(file) {
     return bytes.buffer;
   } finally { URL.revokeObjectURL(url); }
 }
+function escapeHtmlPhone(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function renderStaged() {
+  const box = $('staging');
+  const n = state.staged.length;
+  box.hidden = !n;
+  $('staging-title').textContent = `Ảnh sắp gửi (${n})`;
+  $('send-staged').textContent = n ? `Gửi ${n} ảnh` : 'Gửi ảnh';
+  $('staging-list').innerHTML = state.staged.map(it => `
+    <div class="staged">
+      <img src="${it.previewUrl}" alt="">
+      <span class="staged-name">${escapeHtmlPhone(it.name)}</span>
+      <button type="button" class="staged-del" data-id="${it.id}" aria-label="Xoá ảnh này">✕</button>
+    </div>`).join('');
+}
 async function addPhotos(files) {
-  const proj = selectedProject();
-  const catId = $('category-select').value;
-  const cat = categoriesOf(proj ? proj.code : '').find(c => c.id === catId);
-  if (!proj || !cat) { toast('Hãy chọn dự án và hạng mục trước khi chụp.'); return; }
-  const note = $('note').value.trim();
+  // Chụp/chọn chỉ đưa vào khu Ảnh sắp gửi để chọn lọc, chưa gửi ngay.
+  // Chụp thêm cộng dồn, giữ các ảnh đã chọn trước đó.
   let added = 0;
   for (const file of Array.from(files || [])) {
     const ext = (file.name.split('.').pop() || '').toLowerCase();
@@ -538,10 +582,6 @@ async function addPhotos(files) {
       ['heic', 'heif', 'jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext);
     if (!okType) continue;
     if (file.size > 50 * 1024 * 1024) { toast(`Ảnh ${file.name} vượt quá 50 MB.`); continue; }
-    const parts = dateParts(file.lastModified || Date.now());
-    const photoId = uid();
-    // Lưu nội dung ảnh dạng byte thô: iPhone làm hỏng Blob/File khi
-    // cất vào IndexedDB rồi đọc lại, khiến bước tải lên treo/lỗi mạng.
     let data = await file.arrayBuffer();
     let name = file.name;
     let mime = file.type || '';
@@ -552,22 +592,46 @@ async function addPhotos(files) {
         mime = 'image/jpeg';
       } catch (err) { toast('Không chuyển được ảnh HEIC sang JPG: ' + err.message); }
     }
+    state.staged.push({
+      id: uid(), name, mime: mime || 'image/jpeg', data,
+      size: data.byteLength, lastModified: file.lastModified || Date.now(),
+      previewUrl: URL.createObjectURL(new Blob([data], { type: mime || 'image/jpeg' }))
+    });
+    added += 1;
+  }
+  if (added) toast(`Đã chọn ${state.staged.length} ảnh. Xem lại rồi bấm Gửi ${state.staged.length} ảnh.`);
+  renderStaged();
+}
+async function sendStaged() {
+  const proj = selectedProject();
+  const catId = $('category-select').value;
+  const cat = categoriesOf(proj ? proj.code : '').find(c => c.id === catId);
+  if (!state.staged.length) return;
+  if (!proj || !cat) { toast('Hãy chọn dự án và hạng mục trước khi gửi.'); return; }
+  const note = $('note').value.trim();
+  const items = state.staged.splice(0, state.staged.length);
+  let added = 0;
+  for (const it of items) {
+    const parts = dateParts(it.lastModified || Date.now());
+    const photoId = uid();
     await queuePut({
-      id: photoId, kind: 'photo', name, mime,
-      size: data.byteLength, data, status: 'waiting', error: '',
+      id: photoId, kind: 'photo', name: it.name, mime: it.mime,
+      size: it.size, data: it.data, status: 'waiting', error: '',
       createdAt: Date.now() + added,
       meta: {
         photoId, projectCode: proj.code, projectName: proj.name,
         categoryId: cat.id, categoryName: cat.name,
         date: parts.date, takenAt: parts.iso, note,
         source: 'phone',
-        hash: await sha256Hex(new Blob([data], { type: mime })),
-        originalName: name
+        hash: await sha256Hex(new Blob([it.data], { type: it.mime })),
+        originalName: it.name
       }
     });
+    try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
     added += 1;
   }
-  if (added) toast(`Đã xếp hàng ${added} ảnh (${proj.code} · ${cat.name}).`);
+  renderStaged();
+  toast(`Đã xếp hàng ${added} ảnh (${proj.code} · ${cat.name}). Đang gửi…`);
   renderQueue();
   processQueue();
 }
@@ -658,6 +722,26 @@ function bind() {
   $('camera-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('retry-btn').addEventListener('click', processQueue);
+  $('send-staged').addEventListener('click', sendStaged);
+  $('clear-staged').addEventListener('click', () => {
+    state.staged.forEach(it => { try { URL.revokeObjectURL(it.previewUrl); } catch (_) {} });
+    state.staged = [];
+    renderStaged();
+  });
+  $('staging-list').addEventListener('click', (e) => {
+    const btn = e.target.closest('.staged-del');
+    if (!btn) return;
+    const idx = state.staged.findIndex(it => it.id === btn.dataset.id);
+    if (idx >= 0) {
+      try { URL.revokeObjectURL(state.staged[idx].previewUrl); } catch (_) {}
+      state.staged.splice(idx, 1);
+      renderStaged();
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') resumeAutoSync();
+  });
+  window.addEventListener('pageshow', () => { resumeAutoSync(); });
   $('queue-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('.queue-del');
     if (!btn) return;
@@ -709,7 +793,7 @@ async function init() {
   if (window.caches) {
     caches.keys().then(keys => keys.forEach(k => caches.delete(k))).catch(() => {});
   }
-  if (state.token) { refreshCatalog(false); processQueue(); }
+  resumeAutoSync();
 }
 document.addEventListener('DOMContentLoaded', init);
 if (typeof module !== 'undefined') module.exports = { queueOrder, queueSummary, slug, dateParts };

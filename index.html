@@ -3,106 +3,98 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Ảnh thi công — BuildFlow</title>
-<meta name="theme-color" content="#d97706">
+<title>Ảnh thi công PRO</title>
+<meta name="theme-color" content="#2e1065">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="apple-touch-icon" sizes="180x180" href="https://minhchung07x3c-creator.github.io/ung-dung-chup-anh/bf-icon-v2.png">
+<link rel="apple-touch-icon" sizes="180x180" href="https://minhchung07x3c-creator.github.io/ung-dung-chup-anh/bf-icon-v3.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh thi công">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
-<header>
-  <div class="logo">📷</div>
-  <div>
-    <h1>Ảnh thi công</h1>
-    <p id="net-status">Đang kiểm tra kết nối…</p>
-  </div>
-</header>
 <main>
+  <header class="hero">
+    <div class="logo" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#f59e0b" stroke-width="1.7"/><circle cx="12" cy="12" r="4.6" stroke="#e2e8f0" stroke-width="1.5"/><circle cx="12" cy="12" r="1.8" fill="#f59e0b"/><circle cx="9.4" cy="9.2" r="1.1" fill="#fff"/></svg></div>
+    <div class="hero-text">
+      <h1>Ảnh thi công <span class="pro">PRO</span></h1>
+      <p>Chụp · Gửi · Đồng bộ</p>
+      <p id="auth-status" class="auth-status">Chưa đăng nhập</p>
+      <p id="net-status" hidden></p>
+    </div>
+    <button id="login-btn" class="btn login" type="button">Đăng nhập</button>
+  </header>
+
   <section id="install-box" class="card warn" hidden>
     <h2>Cài lên màn hình chính (chỉ một lần)</h2>
-    <p id="install-text">Trên iPhone: quét mã QR, chờ trang tải xong trong <b>Safari</b> → chạm <b>Chia sẻ</b> (hình vuông có mũi tên lên) → <b>Thêm vào MH chính</b> → <b>Thêm</b>. Sau đó mở biểu tượng <b>Ảnh thi công</b> như một ứng dụng, không cần quét mã lại.</p>
-    <button id="install-btn" class="btn main" hidden>Cài ứng dụng</button>
+    <p id="install-text" class="muted">Trên iPhone: quét mã QR, chờ trang tải xong trong <b>Safari</b> → chạm <b>Chia sẻ</b> → <b>Thêm vào MH chính</b> → <b>Thêm</b>.</p>
+    <button id="install-btn" class="btn main" type="button" hidden>Cài ứng dụng</button>
   </section>
 
-  <section class="card">
-    <div class="row between">
-      <div>
-        <h2>Tài khoản Google</h2>
-        <p id="auth-status" class="muted">Chưa đăng nhập. Dùng cùng tài khoản với Hộp thư BuildFlow.</p>
-      </div>
-      <button id="login-btn" class="btn main">Đăng nhập</button>
-    </div>
-    <div id="config-warn" hidden>
-      <p class="warn-text">Thiếu Web Client ID (iPhone không mang cấu hình từ Safari vào ứng dụng đã cài). Dán Web Client ID hiện trong hộp thoại “Cài lên điện thoại” trên laptop vào đây — chỉ một lần duy nhất:</p>
-      <div class="row">
-        <input id="client-id-input" placeholder="…apps.googleusercontent.com" autocomplete="off" autocapitalize="none" spellcheck="false">
-        <button id="save-client-id" class="btn main" type="button">Lưu</button>
-      </div>
+  <section id="config-warn" class="card warn" hidden>
+    <p class="warn-text">Thiếu Web Client ID. Dán Web Client ID trong hộp thoại “Cài lên điện thoại” trên laptop vào đây — chỉ một lần:</p>
+    <div class="row">
+      <input id="client-id-input" placeholder="…apps.googleusercontent.com" autocomplete="off" autocapitalize="none" spellcheck="false">
+      <button id="save-client-id" class="btn main" type="button">Lưu</button>
     </div>
   </section>
 
   <section class="card">
-    <label>Dự án
+    <div class="field-row"><span class="field-label">Dự án</span>
       <select id="project-select"></select>
-    </label>
-    <button id="toggle-project" class="btn ghost" type="button">+ Tạo dự án mới</button>
+      <button id="toggle-project" class="btn plus" type="button" aria-label="Tạo dự án mới">＋</button>
+    </div>
     <form id="project-form" hidden>
-      <label>Mã dự án <input id="np-code" required maxlength="40" placeholder="DA-04"></label>
-      <label>Tên dự án <input id="np-name" required maxlength="200" placeholder="Tên công trình"></label>
-      <label>Chủ đầu tư <input id="np-investor" maxlength="200"></label>
-      <label>Địa điểm <input id="np-location" maxlength="200"></label>
+      <div class="row"><input id="np-code" required maxlength="40" placeholder="Mã: DA-04"><input id="np-name" required maxlength="200" placeholder="Tên công trình"></div>
+      <div class="row"><input id="np-investor" maxlength="200" placeholder="Chủ đầu tư"><input id="np-location" maxlength="200" placeholder="Địa điểm"></div>
       <button class="btn main" type="submit">Tạo dự án</button>
     </form>
-    <label>Hạng mục
+    <div class="field-row"><span class="field-label">Hạng mục</span>
       <select id="category-select"></select>
-    </label>
-    <button id="toggle-category" class="btn ghost" type="button">+ Tạo hạng mục mới</button>
+      <button id="toggle-category" class="btn plus" type="button" aria-label="Tạo hạng mục mới">＋</button>
+    </div>
     <div class="row" id="category-form" hidden>
       <input id="new-category" maxlength="80" placeholder="Tên hạng mục mới, vd: Dầm sàn tầng 3">
-      <button id="add-category" class="btn main" type="button">Tạo hạng mục</button>
+      <button id="add-category" class="btn main" type="button">Tạo</button>
     </div>
-    <label>Ghi chú (không bắt buộc)
-      <input id="note" maxlength="200" placeholder="Vd: Đổ bê tông trục 3–5">
-    </label>
+    <div class="field-row"><span class="field-label">Ghi chú</span>
+      <input id="note" maxlength="200" placeholder="Không bắt buộc · vd: Đổ bê tông trục 3–5">
+    </div>
     <div class="capture-row">
-      <label class="btn main big" for="camera-input">📷 Chụp ảnh</label>
-      <label class="btn big" for="gallery-input">🖼 Chọn ảnh</label>
+      <label class="btn capture" for="camera-input">📸 Chụp ảnh</label>
+      <label class="btn gallery" for="gallery-input">🖼️ Chọn ảnh</label>
     </div>
     <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" hidden>
     <input id="gallery-input" type="file" accept="image/*,.heic,.heif" multiple hidden>
-    <p class="muted">Chụp/chọn nhiều ảnh vào khu Ảnh sắp gửi, xem lại và xoá ảnh không muốn gửi. Chỉ khi bấm Gửi mới tải lên Drive. Ảnh đi theo Dự án/Hạng mục đang chọn lúc bấm Gửi.</p>
     <div id="staging" hidden>
       <div class="row between"><h2 id="staging-title">Ảnh sắp gửi</h2>
-      <button id="clear-staged" class="btn ghost" type="button">Xoá tất cả</button></div>
+        <button id="clear-staged" class="btn ghost small" type="button">Xoá tất cả</button></div>
       <div id="staging-list"></div>
-      <button id="send-staged" class="btn main big" type="button">Gửi ảnh</button>
-      <p class="muted">Đổi Dự án/Hạng mục ở trên thì các ảnh này sẽ gửi theo lựa chọn mới khi bấm Gửi.</p>
+      <div class="row assign-row">
+        <span id="selected-count">Đã chọn 0</span>
+        <select id="assign-category" aria-label="Hạng mục gán cho ảnh đã chọn"></select>
+        <button id="assign-btn" class="btn ghost" type="button">Gán</button>
+      </div>
+      <button id="send-staged" class="btn send" type="button">Gửi ảnh</button>
     </div>
   </section>
 
-  <section class="card">
-    <div class="row between">
-      <h2>Hàng chờ gửi</h2>
-      <button id="retry-btn" class="btn ghost" type="button">Gửi lại</button>
-    </div>
+  <section class="card" id="queue-card">
+    <div class="row between"><h2 id="queue-title">Hàng chờ gửi</h2>
+      <button id="retry-btn" class="btn ghost small" type="button">Gửi lại</button></div>
     <p id="queue-summary" class="muted">Không có ảnh nào đang chờ.</p>
     <ul id="queue-list"></ul>
-    <h2 style="margin-top:14px">Đã gửi</h2>
-    <p id="sent-summary" class="muted">Chưa gửi ảnh nào từ máy này.</p>
-    <ul id="sent-list"></ul>
-    <p class="muted">Ảnh đã gửi nằm trên Google Drive (hộp đến), laptop mở BuildFlow có mạng sẽ tự tải về đúng Dự án → Hạng mục → Ngày chụp rồi xoá bản trên Drive.</p>
-    <p class="muted">Mất mạng: ảnh nằm trong hàng chờ trên máy, có mạng tự gửi tiếp. Trên iPhone, hãy giữ ứng dụng mở tới khi gửi xong nếu ảnh nhiều/lớn, vì iOS có thể giới hạn lưu trữ và chạy nền.</p>
+    <div class="row between sent-head"><h2>Đã gửi</h2><span id="sent-summary" class="muted"></span></div>
+    <button id="toggle-history" class="btn ghost wide" type="button">Chi tiết lịch sử gửi ▸</button>
+    <div id="sent-list" hidden></div>
   </section>
 
-  <button id="refresh-btn" class="btn ghost wide" type="button">↻ Cập nhật danh sách dự án/hạng mục từ laptop</button>
+  <button id="refresh-btn" class="btn refresh" type="button">↻ Cập nhật danh sách dự án/hạng mục</button>
   <p id="toast" role="status"></p>
 </main>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=4"></script>
 </body>
 </html>

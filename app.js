@@ -9,7 +9,8 @@ const state = {
   token: '', tokenExp: 0, email: '',
   projects: [], categories: {},
   rootId: '', inboxId: '',
-  processing: false, deferredInstall: null, step: '', staged: [], sendTotal: 0, sendDone: 0
+  processing: false, deferredInstall: null, step: '', staged: [], sendTotal: 0, sendDone: 0,
+  progress: {}, sendStartedAt: 0, sendBytesTotal: 0, sendBytesDone: 0, progressTimer: 0
 };
 function readConfigCookie() {
   try {
@@ -296,7 +297,7 @@ function loadCatalogCache() {
     if (c.categories) state.categories = c.categories;
   } catch (_) {}
 }
-async function xhrSendBlob(url, blob, mime, token) {
+async function xhrSendBlob(url, blob, mime, token, onProgress) {
   // Gửi byte thô trong bộ nhớ, không gửi File/Blob gắn với đĩa của iPhone.
   const bytes = await blob.arrayBuffer();
   // XMLHttpRequest gửi Blob ổn định trên iPhone hơn fetch; có tiến độ
@@ -308,9 +309,7 @@ async function xhrSendBlob(url, blob, mime, token) {
     xhr.setRequestHeader('Content-Type', mime);
     xhr.timeout = 90000;
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && e.total > 0) {
-        toast(`Đang tải ảnh lên Drive… ${Math.round(e.loaded * 100 / e.total)}%`);
-      }
+      if (e.lengthComputable && e.total > 0 && onProgress) onProgress(e.loaded, e.total);
     };
     xhr.onload = () => {
       let j = {};
@@ -328,14 +327,14 @@ async function xhrSendBlob(url, blob, mime, token) {
     xhr.send(bytes);
   });
 }
-async function driveUpload(meta, blob) {
+async function driveUpload(meta, blob, onProgress) {
   // Gửi thẳng nội dung file trước, gắn tên/thư mục/thông tin sau.
   // Tránh FormData và phiên resumable vì iPhone treo ở hai cách đó.
   const mime = meta.mimeType || blob.type || 'application/octet-stream';
   const token = await ensureToken(false);
   const created = await xhrSendBlob(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id',
-    blob, mime, token);
+    blob, mime, token, onProgress);
   if (!created.id) throw new Error('Drive không trả mã file sau khi tải lên, bấm Gửi lại.');
   const patch = { name: meta.name || 'file' };
   if (meta.appProperties) patch.appProperties = meta.appProperties;
@@ -393,6 +392,10 @@ async function processQueue() {
   state.processing = true;
   state.sendTotal = items.length;
   state.sendDone = 0;
+  state.progress = {};
+  state.sendStartedAt = Date.now();
+  state.sendBytesTotal = items.reduce((sum, i) => sum + (i.kind === 'photo' ? (i.size || 0) : 0), 0);
+  state.sendBytesDone = 0;
   renderQueue();
   try {
     state.step = 'tìm thư mục hộp đến';
@@ -424,7 +427,14 @@ async function processQueue() {
               bfDate: m.date, bfTakenAt: m.takenAt,
               bfNote: String(m.note || '').slice(0, 100), bfHash: m.hash || ''
             }
-          }, blob);
+          }, blob, (loaded, total) => {
+            state.progress[item.id] = { loaded, total };
+            if (!state.progressTimer) {
+              state.progressTimer = setTimeout(() => { state.progressTimer = 0; renderQueue(); }, 250);
+            }
+          });
+          state.sendBytesDone += item.size || 0;
+          state.progress[item.id] = { loaded: item.size || 0, total: item.size || 1, done: true };
           // Sidecar đầy đủ metadata (note dài, tên gốc) để laptop đối chiếu.
           await driveUpload({
             name: `bf-photo-${m.photoId}.json`, parents: [state.inboxId],
@@ -453,8 +463,8 @@ async function processQueue() {
 // ---------- Giao diện ----------
 function renderAuth() {
   $('auth-status').textContent = state.token
-    ? `Đã đăng nhập${state.email ? ': ' + state.email : ''}. Ảnh sẽ tự gửi lên Drive.`
-    : 'Chưa đăng nhập. Dùng cùng tài khoản với Hộp thư BuildFlow.';
+    ? (state.email || 'Đã đăng nhập')
+    : 'Chưa đăng nhập · cùng tài khoản Hộp thư';
   $('login-btn').textContent = state.token ? 'Đăng nhập lại' : 'Đăng nhập';
   $('config-warn').hidden = Boolean(state.config.clientId);
 }
@@ -484,10 +494,20 @@ function renderCategories() {
     ? cats.map(c => `<option value="${c.id}">${c.name}</option>`).join('')
     : '<option value="">Chưa có hạng mục (thêm ở dưới)</option>';
   if (cats.some(c => c.id === prev)) sel.value = prev;
+  const asel = $('assign-category');
+  if (asel) {
+    const aprev = asel.value;
+    asel.innerHTML = cats.length
+      ? cats.map(c => `<option value="${c.id}">${escapeHtmlPhone(c.name)}</option>`).join('')
+      : '<option value="">Chưa có hạng mục</option>';
+    if (cats.some(c => c.id === aprev)) asel.value = aprev;
+    else if (sel.value) asel.value = sel.value;
+  }
   try {
     if (proj) localStorage.setItem('bfph-last-project', proj.code);
     if (sel.value) localStorage.setItem('bfph-last-category', sel.value);
   } catch (_) {}
+  if (state.staged.length) renderStaged();
 }
 function sentLog() {
   try { return JSON.parse(localStorage.getItem('bfph-sent-log') || '[]'); }
@@ -498,39 +518,95 @@ function logSent(item) {
   const m = item.meta || {};
   const log = sentLog();
   log.unshift({ name: item.name, projectCode: m.projectCode, projectName: m.projectName,
-    categoryName: m.categoryName, date: m.date, sentAt: Date.now() });
+    categoryName: m.categoryName, date: m.date, sentAt: Date.now(),
+    batchId: item.batchId || m.batchId || '' });
   try { localStorage.setItem('bfph-sent-log', JSON.stringify(log.slice(0, 100))); } catch (_) {}
+}
+function sentBatches(log) {
+  const batches = new Map();
+  for (const x of log) {
+    const d = new Date(x.sentAt);
+    const key = x.batchId || `legacy-${x.projectCode}-${d.getFullYear()}${d.getMonth()}${d.getDate()}${d.getHours()}${d.getMinutes()}`;
+    if (!batches.has(key)) batches.set(key, { key, sentAt: x.sentAt, projectCode: x.projectCode, projectName: x.projectName || '', photos: [] });
+    const b = batches.get(key);
+    b.photos.push(x);
+    if (x.sentAt > b.sentAt) b.sentAt = x.sentAt;
+  }
+  return Array.from(batches.values()).sort((a, b) => b.sentAt - a.sentAt);
 }
 function renderSent() {
   const log = sentLog();
   const today = new Date().toDateString();
   const todayCount = log.filter(x => new Date(x.sentAt).toDateString() === today).length;
-  $('sent-summary').textContent = log.length
-    ? `Đã gửi ${log.length} ảnh từ máy này (hôm nay ${todayCount} ảnh).`
-    : 'Chưa gửi ảnh nào từ máy này.';
-  $('sent-list').innerHTML = log.slice(0, 20).map(x => {
-    const d = String(x.date || '').split('-').reverse().join('/');
-    const t = new Date(x.sentAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-    return `<li><span>✓ ${x.name}<br><small>${x.projectCode} ${x.projectName || ''} → ${x.categoryName} → ${d}</small></span><span class="st">Đã gửi ${t}</span></li>`;
-  }).join('');
+  $('sent-summary').textContent = log.length ? `${log.length} ảnh · hôm nay ${todayCount}` : 'Chưa gửi ảnh nào';
+  const batches = sentBatches(log.slice(0, 100));
+  const dayLabel = (ts) => {
+    const d = new Date(ts); const now = new Date();
+    const y = new Date(now); y.setDate(now.getDate() - 1);
+    if (d.toDateString() === now.toDateString()) return 'Hôm nay · ' + d.toLocaleDateString('vi-VN');
+    if (d.toDateString() === y.toDateString()) return 'Hôm qua · ' + d.toLocaleDateString('vi-VN');
+    return d.toLocaleDateString('vi-VN');
+  };
+  let html = ''; let lastDay = ''; const perDay = {};
+  for (const b of batches) {
+    const day = dayLabel(b.sentAt);
+    perDay[day] = (perDay[day] || 0) + 1;
+    if (day !== lastDay) { html += `<div class="sent-day">${day}</div>`; lastDay = day; }
+    const cats = {};
+    b.photos.forEach(x => { cats[x.categoryName || 'Khác'] = (cats[x.categoryName || 'Khác'] || 0) + 1; });
+    const t = new Date(b.sentAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+    const chips = Object.entries(cats).map(([n, c]) =>
+      `<span class="chip">${escapeHtmlPhone(n)} · ${c} ảnh</span>`).join('');
+    const photos = b.photos.map(x => {
+      const d = String(x.date || '').split('-').reverse().join('/');
+      return `<span>✓ ${escapeHtmlPhone(x.name)} → ${escapeHtmlPhone(x.categoryName || '')} → ${d}</span>`;
+    }).join('');
+    html += `<div class="batch" data-batch="${escapeHtmlPhone(b.key)}">
+      <div class="batch-top"><b>Đợt ${perDay[day]} · ${t}</b><span class="batch-count">${b.photos.length} ảnh ✓</span></div>
+      <div class="batch-proj">${escapeHtmlPhone(b.projectCode || '')}${b.projectName ? ' — ' + escapeHtmlPhone(b.projectName) : ''}</div>
+      <div class="chips">${chips}</div>
+      <div class="batch-photos" hidden>${photos}</div>
+    </div>`;
+  }
+  $('sent-list').innerHTML = html || '<p class="muted">Chưa có lịch sử gửi.</p>';
 }
 async function renderQueue() {
   const items = await queueAll().catch(() => []);
   const sum = queueSummary(items);
-  $('queue-summary').textContent = sum.total
-    ? (state.processing
-      ? `Đang gửi ${Math.min(state.sendDone + 1, state.sendTotal || sum.total)}/${state.sendTotal || sum.total} — giữ app mở tới khi xong; nếu đóng app, mở lại sẽ tự gửi tiếp.`
-      : `${sum.photos} ảnh + ${sum.total - sum.photos} bản ghi đang chờ (${(sum.bytes / 1048576).toFixed(1)} MB). ${navigator.onLine ? 'Sẽ tự gửi khi có phiên đăng nhập.' : 'Đang mất mạng, có mạng sẽ tự gửi.'}`)
-    : 'Không có ảnh nào đang chờ. Ảnh đã gửi sẽ tự về laptop khi mở BuildFlow.';
+  const title = $('queue-title');
+  if (state.processing && sum.total) {
+    const cur = Math.min(state.sendDone + 1, state.sendTotal || sum.total);
+    title.textContent = `Đang gửi ${cur}/${state.sendTotal || sum.total}`;
+    const loadedNow = Object.values(state.progress).reduce((a, p) => a + (p.done ? 0 : (p.loaded || 0)), 0);
+    const sentBytes = state.sendBytesDone + loadedNow;
+    const pct = state.sendBytesTotal ? Math.min(100, Math.round(sentBytes * 100 / state.sendBytesTotal)) : 0;
+    let eta = '';
+    const elapsed = (Date.now() - state.sendStartedAt) / 1000;
+    if (sentBytes > 0 && elapsed > 2 && state.sendBytesTotal > sentBytes) {
+      const remain = Math.round((state.sendBytesTotal - sentBytes) / (sentBytes / elapsed));
+      eta = ` · còn khoảng ${remain >= 60 ? Math.round(remain / 60) + ' phút' : remain + ' giây'}`;
+    }
+    $('queue-summary').textContent = `Tổng ${pct}%${eta} · giữ app mở tới khi xong`;
+  } else {
+    title.textContent = 'Hàng chờ gửi';
+    $('queue-summary').textContent = sum.total
+      ? `${sum.photos} ảnh${sum.total - sum.photos ? ` + ${sum.total - sum.photos} bản ghi` : ''} đang chờ (${(sum.bytes / 1048576).toFixed(1)} MB)${navigator.onLine ? '' : ' · đang mất mạng'}`
+      : 'Không có ảnh nào đang chờ.';
+  }
   $('queue-list').innerHTML = items.map(it => {
     const label = it.kind === 'record'
       ? (it.record.type === 'project'
           ? `Dự án mới: ${it.record.project.code} — ${it.record.project.name}`
           : `Hạng mục mới: ${it.record.category.name}`)
-      : `${it.meta.projectCode} → ${it.meta.categoryName} → ${String(it.meta.date || '').split('-').reverse().join('/')} · ${it.name}`;
+      : `${it.name} · ${it.meta.projectCode} → ${it.meta.categoryName}`;
+    const pr = state.progress[it.id];
+    const pct = pr && pr.total ? Math.min(100, Math.round(pr.loaded * 100 / pr.total)) : (it.status === 'sending' ? 0 : 0);
     const st = it.status === 'error' ? 'Lỗi, sẽ thử lại'
-      : it.status === 'sending' ? 'Đang gửi…' : 'Đang chờ';
-    return `<li><span>${label}${it.error ? `<br><small>${it.error}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''}">${st}</span><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">✕</button></li>`;
+      : it.status === 'sending' ? `${pct}%` : 'Đang chờ';
+    const mb = it.kind === 'photo'
+      ? `${pr ? (pr.loaded / 1048576).toFixed(1) + ' / ' : ''}${((it.size || 0) / 1048576).toFixed(1)} MB`
+      : '';
+    return `<li><div class="q-top"><span class="q-label">${escapeHtmlPhone(label)}${it.error ? `<br><small>${escapeHtmlPhone(it.error)}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''}">${st}</span><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">✕</button></div><div class="progress"><i style="width:${it.status === 'sending' ? pct : 0}%"></i></div>${mb ? `<div class="q-meta">${mb}</div>` : ''}</li>`;
   }).join('');
   renderSent();
 }
@@ -565,10 +641,15 @@ function renderStaged() {
   box.hidden = !n;
   $('staging-title').textContent = `Ảnh sắp gửi (${n})`;
   $('send-staged').textContent = n ? `Gửi ${n} ảnh` : 'Gửi ảnh';
+  const selCount = state.staged.filter(it => it.selected).length;
+  $('selected-count').textContent = `Đã chọn ${selCount}`;
+  const defCat = categoriesOf(selectedProject() ? selectedProject().code : '')
+    .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
-    <div class="staged">
+    <div class="staged${it.selected ? ' selected' : ''}" data-id="${it.id}">
       <img src="${it.previewUrl}" alt="">
-      <span class="staged-name">${escapeHtmlPhone(it.name)}</span>
+      <span class="check">✓</span>
+      <span class="cat-chip">${escapeHtmlPhone(it.categoryName || (defCat ? defCat.name : ''))}</span>
       <button type="button" class="staged-del" data-id="${it.id}" aria-label="Xoá ảnh này">✕</button>
     </div>`).join('');
 }
@@ -595,7 +676,8 @@ async function addPhotos(files) {
     state.staged.push({
       id: uid(), name, mime: mime || 'image/jpeg', data,
       size: data.byteLength, lastModified: file.lastModified || Date.now(),
-      previewUrl: URL.createObjectURL(new Blob([data], { type: mime || 'image/jpeg' }))
+      previewUrl: URL.createObjectURL(new Blob([data], { type: mime || 'image/jpeg' })),
+      selected: false, categoryId: '', categoryName: ''
     });
     added += 1;
   }
@@ -609,18 +691,19 @@ async function sendStaged() {
   if (!state.staged.length) return;
   if (!proj || !cat) { toast('Hãy chọn dự án và hạng mục trước khi gửi.'); return; }
   const note = $('note').value.trim();
+  const batchId = uid();
   const items = state.staged.splice(0, state.staged.length);
   let added = 0;
   for (const it of items) {
     const parts = dateParts(it.lastModified || Date.now());
     const photoId = uid();
     await queuePut({
-      id: photoId, kind: 'photo', name: it.name, mime: it.mime,
+      id: photoId, kind: 'photo', name: it.name, mime: it.mime, batchId,
       size: it.size, data: it.data, status: 'waiting', error: '',
       createdAt: Date.now() + added,
       meta: {
         photoId, projectCode: proj.code, projectName: proj.name,
-        categoryId: cat.id, categoryName: cat.name,
+        categoryId: it.categoryId || cat.id, categoryName: it.categoryName || cat.name, batchId,
         date: parts.date, takenAt: parts.iso, note,
         source: 'phone',
         hash: await sha256Hex(new Blob([it.data], { type: it.mime })),
@@ -631,7 +714,7 @@ async function sendStaged() {
     added += 1;
   }
   renderStaged();
-  toast(`Đã xếp hàng ${added} ảnh (${proj.code} · ${cat.name}). Đang gửi…`);
+  toast(`Đã xếp hàng ${added} ảnh (${proj.code}). Đang gửi…`);
   renderQueue();
   processQueue();
 }
@@ -719,9 +802,25 @@ function bind() {
     toast(`Hạng mục: ${cat.name}`);
     renderQueue(); processQueue();
   });
-  $('camera-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
+  $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),350); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('retry-btn').addEventListener('click', processQueue);
+  $('toggle-history').addEventListener('click', () => { const l=$('sent-list'); l.hidden=!l.hidden; $('toggle-history').textContent=l.hidden?'Chi tiết lịch sử gửi ▸':'Chi tiết lịch sử gửi ▾'; });
+  $('sent-list').addEventListener('click', (e) => {
+    const batch = e.target.closest('.batch');
+    if (!batch) return;
+    const photos = batch.querySelector('.batch-photos');
+    if (photos) photos.hidden = !photos.hidden;
+  });
+  $('assign-btn').addEventListener('click', () => {
+    const proj = selectedProject();
+    const cat = categoriesOf(proj ? proj.code : []).find(c => c.id === $('assign-category').value);
+    const chosen = state.staged.filter(it => it.selected);
+    if (!cat || !chosen.length) { toast('Chạm chọn ảnh rồi chọn hạng mục để gán.'); return; }
+    chosen.forEach(it => { it.categoryId = cat.id; it.categoryName = cat.name; it.selected = false; });
+    toast(`Đã gán ${chosen.length} ảnh vào ${cat.name}.`);
+    renderStaged();
+  });
   $('send-staged').addEventListener('click', sendStaged);
   $('clear-staged').addEventListener('click', () => {
     state.staged.forEach(it => { try { URL.revokeObjectURL(it.previewUrl); } catch (_) {} });
@@ -730,13 +829,20 @@ function bind() {
   });
   $('staging-list').addEventListener('click', (e) => {
     const btn = e.target.closest('.staged-del');
-    if (!btn) return;
-    const idx = state.staged.findIndex(it => it.id === btn.dataset.id);
-    if (idx >= 0) {
-      try { URL.revokeObjectURL(state.staged[idx].previewUrl); } catch (_) {}
-      state.staged.splice(idx, 1);
-      renderStaged();
+    if (btn) {
+      e.stopPropagation();
+      const idx = state.staged.findIndex(it => it.id === btn.dataset.id);
+      if (idx >= 0) {
+        try { URL.revokeObjectURL(state.staged[idx].previewUrl); } catch (_) {}
+        state.staged.splice(idx, 1);
+        renderStaged();
+      }
+      return;
     }
+    const cell = e.target.closest('.staged');
+    if (!cell) return;
+    const it = state.staged.find(x => x.id === cell.dataset.id);
+    if (it) { it.selected = !it.selected; renderStaged(); }
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') resumeAutoSync();
@@ -767,9 +873,8 @@ function bind() {
   });
 }
 function renderNet() {
-  $('net-status').textContent = navigator.onLine
-    ? 'Có mạng — ảnh tự gửi lên Drive, laptop mở BuildFlow sẽ tự nhận.'
-    : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
+  $('net-status').textContent = navigator.onLine ? '' : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
+  $('net-status').hidden = navigator.onLine;
 }
 async function init() {
   parseOAuthReturn();

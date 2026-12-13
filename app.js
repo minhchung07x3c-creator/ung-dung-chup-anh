@@ -477,6 +477,21 @@ async function renderQueue() {
     return `<li><span>${label}${it.error ? `<br><small>${it.error}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''}">${st}</span><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">✕</button></li>`;
   }).join('');
 }
+async function heicToJpegBytes(file) {
+  // Windows không xem trước được HEIC của iPhone, nên chuyển sang JPG
+  // ngay trên điện thoại trước khi xếp hàng gửi.
+  const bmp = await createImageBitmap(file);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width; canvas.height = bmp.height;
+  canvas.getContext('2d').drawImage(bmp, 0, 0);
+  if (bmp.close) bmp.close();
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  const b64 = dataUrl.split(',')[1] || '';
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
 async function addPhotos(files) {
   const proj = selectedProject();
   const catId = $('category-select').value;
@@ -494,16 +509,27 @@ async function addPhotos(files) {
     const photoId = uid();
     // Lưu nội dung ảnh dạng byte thô: iPhone làm hỏng Blob/File khi
     // cất vào IndexedDB rồi đọc lại, khiến bước tải lên treo/lỗi mạng.
-    const data = await file.arrayBuffer();
+    let data = await file.arrayBuffer();
+    let name = file.name;
+    let mime = file.type || '';
+    if (ext === 'heic' || ext === 'heif' || /heic|heif/.test(mime)) {
+      try {
+        data = await heicToJpegBytes(file);
+        name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+        mime = 'image/jpeg';
+      } catch (_) { /* không chuyển được thì gửi bản gốc như cũ */ }
+    }
     await queuePut({
-      id: photoId, kind: 'photo', name: file.name, mime: file.type || '',
-      size: file.size, data, status: 'waiting', error: '',
+      id: photoId, kind: 'photo', name, mime,
+      size: data.byteLength, data, status: 'waiting', error: '',
       createdAt: Date.now() + added,
       meta: {
         photoId, projectCode: proj.code, projectName: proj.name,
         categoryId: cat.id, categoryName: cat.name,
         date: parts.date, takenAt: parts.iso, note,
-        source: 'phone', hash: await sha256Hex(file), originalName: file.name
+        source: 'phone',
+        hash: await sha256Hex(new Blob([data], { type: mime })),
+        originalName: name
       }
     });
     added += 1;

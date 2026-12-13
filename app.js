@@ -174,9 +174,19 @@ async function ensureToken(interactive) {
 // ---------- Drive API ----------
 async function driveFetch(url, opts = {}) {
   const token = await ensureToken(false);
-  const res = await fetch(url, Object.assign({}, opts, {
-    headers: Object.assign({ Authorization: `Bearer ${token}` }, opts.headers || {})
-  }));
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 45000) : null;
+  let res;
+  try {
+    res = await fetch(url, Object.assign({}, opts, {
+      headers: Object.assign({ Authorization: `Bearer ${token}` }, opts.headers || {}),
+      signal: ctrl ? ctrl.signal : undefined
+    }));
+  } catch (e) {
+    throw new Error(e && e.name === 'AbortError'
+      ? 'Gửi quá lâu không phản hồi (45 giây). Kiểm tra mạng rồi bấm Gửi lại.'
+      : 'Không kết nối được Google Drive. Kiểm tra mạng rồi bấm Gửi lại.');
+  } finally { if (timer) clearTimeout(timer); }
   if (res.status === 401) {
     state.token = ''; state.tokenExp = 0; saveToken(); renderAuth();
     throw new Error('Phiên Google đã hết hạn, chạm Đăng nhập để tiếp tục gửi.');
@@ -275,9 +285,12 @@ async function processQueue() {
   if (state.processing || !navigator.onLine) { renderQueue(); return; }
   const items = queueOrder(await queueAll().catch(() => []));
   if (!items.length) { renderQueue(); return; }
+  if (!state.token || state.tokenExp <= Date.now() + 60000) {
+    toast('Phiên Google đã hết hạn. Chạm Đăng nhập lại rồi bấm Gửi lại.');
+    renderAuth(); renderQueue(); return;
+  }
   state.processing = true;
   try {
-    await ensureToken(false);
     await ensureFolders();
     for (const item of items) {
       try {

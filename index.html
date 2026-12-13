@@ -25,7 +25,7 @@
 <main>
   <section id="install-box" class="card warn" hidden>
     <h2>Cài lên màn hình chính (chỉ một lần)</h2>
-    <p id="install-text">Trên iPhone: mở trang này bằng <b>Safari</b> → chạm <b>Chia sẻ</b> (hình vuông có mũi tên lên) → <b>Thêm vào MH chính</b> → <b>Thêm</b>. Sau đó mở biểu tượng <b>Ảnh thi công</b> như một ứng dụng, không cần quét mã lại.</p>
+    <p id="install-text">Trên iPhone: quét mã QR, chờ trang tải xong trong <b>Safari</b> → chạm <b>Chia sẻ</b> (hình vuông có mũi tên lên) → <b>Thêm vào MH chính</b> → <b>Thêm</b>. Sau đó mở biểu tượng <b>Ảnh thi công</b> như một ứng dụng, không cần quét mã lại.</p>
     <button id="install-btn" class="btn main" hidden>Cài ứng dụng</button>
   </section>
 
@@ -37,7 +37,13 @@
       </div>
       <button id="login-btn" class="btn main">Đăng nhập</button>
     </div>
-    <p id="config-warn" class="warn-text" hidden>Thiếu cấu hình: hãy mở trang bằng mã QR trên laptop (kèm Web Client ID) lần đầu.</p>
+    <div id="config-warn" hidden>
+      <p class="warn-text">Thiếu Web Client ID (iPhone không mang cấu hình từ Safari vào ứng dụng đã cài). Dán Web Client ID hiện trong hộp thoại “Cài lên điện thoại” trên laptop vào đây — chỉ một lần duy nhất:</p>
+      <div class="row">
+        <input id="client-id-input" placeholder="…apps.googleusercontent.com" autocomplete="off" autocapitalize="none" spellcheck="false">
+        <button id="save-client-id" class="btn main" type="button">Lưu</button>
+      </div>
+    </div>
   </section>
 
   <section class="card">

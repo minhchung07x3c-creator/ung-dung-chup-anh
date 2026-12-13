@@ -11,16 +11,38 @@ const state = {
   rootId: '', inboxId: '',
   processing: false, deferredInstall: null
 };
+function readConfigCookie() {
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)bfph-config=([^;]*)/);
+    return m ? JSON.parse(decodeURIComponent(m[1])) : {};
+  } catch (_) { return {}; }
+}
+function saveConfig(cfg) {
+  try { localStorage.setItem('bfph-config', JSON.stringify(cfg)); } catch (_) {}
+  // iPhone: ứng dụng trên màn hình chính có vùng lưu trữ riêng, không dùng
+  // chung localStorage với Safari và địa chỉ mở app không còn query của QR.
+  // Cookie được iOS chép sang khi cài (iOS 17.2+), nên ghi thêm cookie để
+  // Web Client ID theo được vào ứng dụng đã cài. Máy cũ hơn vẫn có ô dán tay.
+  try {
+    const dir = location.pathname.replace(/[^/]*$/, '') || '/';
+    document.cookie = 'bfph-config=' + encodeURIComponent(JSON.stringify(cfg)) +
+      '; Max-Age=31536000; Path=' + dir + '; SameSite=Lax' +
+      (location.protocol === 'https:' ? '; Secure' : '');
+  } catch (_) {}
+}
 function loadConfig() {
   const q = new URLSearchParams(location.search);
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('bfph-config') || '{}'); } catch (_) {}
+  if (!saved.clientId) {
+    const fromCookie = readConfigCookie();
+    saved = { clientId: fromCookie.clientId || '', folder: saved.folder || fromCookie.folder || '' };
+  }
   const cfg = {
     clientId: q.get('clientId') || saved.clientId || '',
     folder: q.get('folder') || saved.folder || 'BuildFlow Ảnh thi công'
   };
-  // Mở từ biểu tượng màn hình chính không còn query: giữ cấu hình đã lưu.
-  try { localStorage.setItem('bfph-config', JSON.stringify(cfg)); } catch (_) {}
+  if (cfg.clientId) saveConfig(cfg);
   return cfg;
 }
 function toast(msg) { $('toast').textContent = msg || ''; }
@@ -110,12 +132,23 @@ function loadToken() {
     }
   } catch (_) {}
 }
-function requestToken(interactive) {
+function loadGoogleIdentity() {
+  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
   return new Promise((resolve, reject) => {
-    if (!state.config.clientId) return reject(new Error('Thiếu Web Client ID. Hãy mở bằng mã QR trên laptop lần đầu.'));
-    if (!window.google || !google.accounts || !google.accounts.oauth2) {
-      return reject(new Error('Chưa tải được thư viện đăng nhập Google (cần mạng lần đầu).'));
-    }
+    const s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client';
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error('Chưa tải được thư viện đăng nhập Google (cần mạng lần đầu).'));
+    document.head.appendChild(s);
+    setTimeout(() => reject(new Error('Chưa tải được thư viện đăng nhập Google (cần mạng lần đầu).')), 15000);
+  });
+}
+async function requestToken(interactive) {
+  if (!state.config.clientId) {
+    throw new Error('Thiếu Web Client ID. Hãy dán Web Client ID ở ô phía trên (chỉ một lần).');
+  }
+  await loadGoogleIdentity();
+  return new Promise((resolve, reject) => {
     const client = google.accounts.oauth2.initTokenClient({
       client_id: state.config.clientId,
       scope: DRIVE_SCOPE,
@@ -379,6 +412,17 @@ async function addPhotos(files) {
   processQueue();
 }
 function bind() {
+  $('save-client-id').addEventListener('click', () => {
+    const value = $('client-id-input').value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(value)) {
+      toast('Web Client ID phải có dạng …apps.googleusercontent.com');
+      return;
+    }
+    state.config.clientId = value;
+    saveConfig(state.config);
+    renderAuth();
+    toast('Đã lưu Web Client ID. Giờ chạm Đăng nhập.');
+  });
   $('login-btn').addEventListener('click', async () => {
     try {
       await requestToken(true);
@@ -480,7 +524,7 @@ async function init() {
   if (!isStandalone()) $('install-box').hidden = false;
   if (isIOS() && !isStandalone()) {
     $('install-text').innerHTML =
-      'Trên iPhone: mở trang này bằng <b>Safari</b> → chạm <b>Chia sẻ</b> (hình vuông có mũi tên lên) → <b>Thêm vào MH chính</b> → <b>Thêm</b>. Sau đó mở biểu tượng <b>Ảnh thi công</b> như một ứng dụng, không cần quét mã lại.';
+      'Trên iPhone: quét mã QR, chờ trang tải xong trong <b>Safari</b> → chạm <b>Chia sẻ</b> (hình vuông có mũi tên lên) → <b>Thêm vào MH chính</b> → <b>Thêm</b>. Sau đó mở biểu tượng <b>Ảnh thi công</b> như một ứng dụng, không cần quét mã lại.';
   }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) {}
   if ('serviceWorker' in navigator) {

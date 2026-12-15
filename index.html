@@ -21,29 +21,46 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh & video hiện trường">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=12">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <main>
   <header class="hero">
-    <div class="logo" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#f59e0b" stroke-width="1.7"/><circle cx="12" cy="12" r="4.6" stroke="#e2e8f0" stroke-width="1.5"/><circle cx="12" cy="12" r="1.8" fill="#f59e0b"/><circle cx="9.4" cy="9.2" r="1.1" fill="#fff"/></svg></div>
-    <div class="hero-text">
-      <h1>Ảnh & video hiện trường <span class="pro">PRO</span></h1>
-      <p>Chụp · Quay · Gửi · Đồng bộ</p>
-      <p id="auth-status" class="auth-status">Chưa đăng nhập</p>
-      <p id="net-status" hidden></p>
+    <div class="hero-main">
+      <div class="logo" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#f59e0b" stroke-width="1.7"/><circle cx="12" cy="12" r="4.6" stroke="#e2e8f0" stroke-width="1.5"/><circle cx="12" cy="12" r="1.8" fill="#f59e0b"/><circle cx="9.4" cy="9.2" r="1.1" fill="#fff"/></svg></div>
+      <div class="hero-text">
+        <h1>Ảnh & video<br>hiện trường <span class="pro">PRO</span></h1>
+      </div>
+      <!-- Công tắc sáng/tối phỏng theo Lucian UX/UI Prompt #447
+       MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#447 -->
+      <button id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Chuyển giao diện sáng/tối">
+        <span class="tt-stars" aria-hidden="true"></span>
+        <span class="tt-cloud tt-cloud-a" aria-hidden="true"></span>
+        <span class="tt-cloud tt-cloud-b" aria-hidden="true"></span>
+        <span class="tt-knob" aria-hidden="true"><span class="tt-crater tt-crater-a"></span><span class="tt-crater tt-crater-b"></span><span class="tt-crater tt-crater-c"></span></span>
+      </button>
     </div>
-    <!-- Công tắc sáng/tối phỏng theo Lucian UX/UI Prompt #447
-     MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#447 -->
-    <button id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Chuyển giao diện sáng/tối">
-      <span class="tt-stars" aria-hidden="true"></span>
-      <span class="tt-cloud tt-cloud-a" aria-hidden="true"></span>
-      <span class="tt-cloud tt-cloud-b" aria-hidden="true"></span>
-      <span class="tt-knob" aria-hidden="true"><span class="tt-crater tt-crater-a"></span><span class="tt-crater tt-crater-b"></span><span class="tt-crater tt-crater-c"></span></span>
-    </button>
-    <button id="login-btn" class="btn login" type="button">Đăng nhập</button>
+    <div class="hero-sub">
+      <div class="hero-status-wrap">
+        <p class="hero-status"><span id="auth-status" class="auth-status">Chưa đăng nhập</span><span class="hero-tagline"> · Chụp · Quay · Gửi · Đồng bộ</span></p>
+        <p id="net-status" hidden></p>
+      </div>
+      <button id="login-btn" class="btn login" type="button">Đăng nhập</button>
+    </div>
   </header>
+
+  <div id="ptr" aria-hidden="true"><span id="ptr-spin">↻</span><span id="ptr-text">Kéo xuống để cập nhật danh mục</span></div>
+  <!-- Viên trạng thái gửi dính trên cùng (phỏng Lucian #459 Dynamic Island) -->
+  <div id="send-pill" hidden><span id="send-pill-dot"></span><span id="send-pill-text">Đang gửi…</span></div>
+
+  <!-- Tab viên thuốc trượt (phỏng Lucian #039) -->
+  <nav id="pill-tabs" data-active="capture" aria-label="Khu vực chính">
+    <span id="pill-thumb" aria-hidden="true"></span>
+    <button type="button" class="pill-tab active" data-tab="capture">Chụp</button>
+    <button type="button" class="pill-tab" data-tab="queue">Hàng chờ<span id="queue-badge" hidden>0</span></button>
+    <button type="button" class="pill-tab" data-tab="history">Lịch sử</button>
+  </nav>
 
   <section id="install-box" class="card warn" hidden>
     <h2>Cài lên màn hình chính (chỉ một lần)</h2>
@@ -59,9 +76,10 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
     </div>
   </section>
 
-  <section class="card">
+  <section class="card tab-panel" id="tab-capture">
     <div class="field-row"><span class="field-label">Dự án</span>
-      <select id="project-select"></select>
+      <button id="project-picker" class="picker-btn" type="button" aria-haspopup="dialog">Chọn dự án</button>
+      <select id="project-select" class="picker-fallback" hidden aria-label="Dự án"></select>
       <button id="toggle-project" class="btn plus" type="button" aria-label="Tạo dự án mới">＋</button>
     </div>
     <form id="project-form" hidden>
@@ -70,24 +88,36 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
       <button class="btn main" type="submit">Tạo dự án</button>
     </form>
     <div class="field-row"><span class="field-label">Hạng mục</span>
-      <select id="category-select"></select>
+      <button id="category-picker" class="picker-btn" type="button" aria-haspopup="dialog">Chọn hạng mục</button>
+      <select id="category-select" class="picker-fallback" hidden aria-label="Hạng mục"></select>
       <button id="toggle-category" class="btn plus" type="button" aria-label="Tạo hạng mục mới">＋</button>
     </div>
     <div class="row" id="category-form" hidden>
       <input id="new-category" maxlength="80" placeholder="Tên hạng mục mới, vd: Dầm sàn tầng 3">
       <button id="add-category" class="btn main" type="button">Tạo</button>
     </div>
+    <div id="category-chips" aria-label="Hạng mục dùng gần đây"></div>
     <div class="field-row"><span class="field-label">Ghi chú</span>
       <input id="note" maxlength="200" placeholder="Không bắt buộc · vd: Đổ bê tông trục 3–5">
     </div>
     <div class="capture-row">
-      <label class="btn capture" for="camera-input">📸 Chụp ảnh</label>
-      <button class="btn video" id="record-btn" type="button">🎥 Quay video 1080p</button>
+      <!-- Nút A ống kính máy ảnh pro (anh đã chốt): thẻ kính + ống kính kim loại -->
+      <button class="btn capture lens-btn lens-photo" id="capture-btn" type="button" data-capture-mode="continuous" aria-label="Chụp ảnh liên tục trong app">
+        <span class="lens" aria-hidden="true"><span class="lens-glass"></span><span class="lens-dot"></span></span>
+        <span class="lens-title">Chụp ảnh</span>
+        <span class="lens-sub">Chụp liên tục trong app</span>
+      </button>
+      <button class="btn video lens-btn lens-video" id="record-btn" type="button" aria-label="Quay video 1080p">
+        <span class="lens" aria-hidden="true"><span class="lens-glass"></span><span class="lens-dot"></span></span>
+        <span class="lens-title">Quay video</span>
+        <span class="lens-sub">1080p · lưu nháp từng giây</span>
+      </button>
       <label class="btn gallery" for="gallery-input">🖼️ Chọn ảnh / video</label>
     </div>
     <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" hidden>
     <input id="video-input" type="file" accept="video/*" capture="environment" hidden>
     <input id="gallery-input" type="file" accept="image/*,video/*,.heic,.heif,.mov,.mp4" multiple hidden>
+    <p id="draft-cloud" class="draft-cloud">☁ Nháp tự lưu trên máy, đóng app mở lại vẫn còn</p>
     <div id="staging" hidden>
       <div class="row between"><h2 id="staging-title">Ảnh & video sắp gửi</h2>
         <button id="clear-staged" class="btn ghost small" type="button">Xoá tất cả</button></div>
@@ -102,18 +132,94 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
     </div>
   </section>
 
-  <section class="card" id="queue-card">
+  <section class="card tab-panel" id="queue-card" hidden>
     <div class="row between"><h2 id="queue-title">Hàng chờ gửi</h2>
       <button id="retry-btn" class="btn ghost small" type="button">Gửi lại</button></div>
     <p id="queue-summary" class="muted">Không có ảnh/video nào đang chờ.</p>
+    <div id="send-panel" hidden>
+      <div id="send-ring"><span id="send-ring-pct">0%</span></div>
+      <div class="send-panel-main">
+        <div class="row between"><b id="send-panel-title">Đang gửi lên Drive</b><span id="send-total-pct">0%</span></div>
+        <div class="progress total"><i id="send-total-bar"></i></div>
+        <div class="row between send-meta"><span id="send-mb"></span><span id="send-speed"></span></div>
+      </div>
+    </div>
     <p id="storage-warn" class="warn-text" hidden></p>
+    <div id="storage-meter" hidden>
+      <div class="row between"><span>☁ Bộ nhớ app trên máy</span><b id="storage-pct"></b></div>
+      <div class="progress storage"><i id="storage-bar"></i></div>
+      <p id="storage-text" class="muted"></p>
+    </div>
     <ul id="queue-list"></ul>
+    <div id="queue-empty" class="empty-state glass-empty">
+      <div class="empty-icon" aria-hidden="true">☁</div>
+      <b id="queue-empty-title">Hàng chờ trống</b>
+      <span id="queue-empty-text">Chụp xong bấm Gửi, tiến độ % sẽ chạy ở đây.</span>
+      <button id="queue-empty-capture" class="btn main" type="button">Chụp ảnh</button>
+    </div>
+    <div id="queue-offline" class="offline-state" hidden>☁ Đang mất mạng · ảnh/video vẫn xếp hàng an toàn trong máy, có mạng app tự gửi tiếp.</div>
+  </section>
+
+  <section class="card tab-panel" id="tab-history" hidden>
     <div class="row between sent-head"><h2>Đã gửi</h2><span id="sent-summary" class="muted"></span></div>
+    <div id="history-controls" hidden>
+      <div id="history-filters" aria-label="Lọc lịch sử theo hạng mục"></div>
+      <div id="history-view-toggle" role="group" aria-label="Kiểu xem lịch sử">
+        <button type="button" data-history-view="grid">▦ Lưới</button>
+        <button type="button" data-history-view="list">☰ Danh sách</button>
+      </div>
+    </div>
     <button id="toggle-history" class="btn ghost wide" type="button">Chi tiết lịch sử gửi ▸</button>
     <div id="sent-list" hidden></div>
   </section>
 
   <button id="refresh-btn" class="btn refresh" type="button">↻ Cập nhật danh sách dự án/hạng mục</button>
+  <div id="camera" hidden data-mode="photo" aria-label="Camera hiện trường">
+    <video id="cam-preview" autoplay muted playsinline></video>
+    <div id="cam-grid" aria-hidden="true"></div>
+    <div id="cam-focus" hidden aria-hidden="true"></div>
+    <div id="cam-top">
+      <button id="cam-close" type="button" aria-label="Đóng camera">×</button>
+      <div id="cam-status">
+        <b id="cam-project">Hiện trường</b>
+        <span id="cam-count">Đã chụp 0 ảnh</span>
+        <span id="cam-saved">Chạm nút tròn để chụp, không thoát ra</span>
+        <span id="cam-rec-info" hidden><span id="cam-rec-dot"></span>REC <b id="cam-rec-time">00:00</b> · <b id="cam-rec-size">0 MB</b> · Lưu nháp từng giây</span>
+        <span id="cam-rec-sizebar" hidden><i id="cam-rec-sizefill"></i></span>
+        <span id="cam-rec-estimate" hidden></span>
+      </div>
+      <div id="cam-top-actions">
+        <button id="cam-flash" type="button" hidden aria-label="Bật/tắt flash">⚡</button>
+        <button id="cam-native" type="button" aria-label="Chụp bằng Camera iPhone cho HDR/chế độ đêm" title="Camera iPhone · HDR/đêm">HDR</button>
+      </div>
+    </div>
+    <div id="cam-error" hidden>
+      <p id="cam-error-text">Không mở được camera trong app.</p>
+      <button id="cam-fallback-native" class="btn main" type="button">Chụp bằng Camera iPhone</button>
+      <button id="cam-fallback-gallery" class="btn" type="button">Chọn ảnh / video từ thư viện</button>
+    </div>
+    <div id="cam-exposure" hidden>
+      <span aria-hidden="true">☀</span>
+      <input id="cam-exposure-range" type="range" step="0.1" aria-label="Kéo sáng tối">
+    </div>
+    <div id="cam-bottom">
+      <div id="cam-zoom" hidden aria-label="Mức zoom camera"></div>
+      <div id="cam-mode" role="tablist" aria-label="Chế độ camera">
+        <button type="button" role="tab" data-cam-mode="video" aria-selected="false">VIDEO</button>
+        <button type="button" role="tab" data-cam-mode="photo" class="active" aria-selected="true">ẢNH</button>
+      </div>
+      <div id="cam-controls">
+        <div class="cam-side cam-side-left">
+          <div id="cam-strip" aria-label="Ảnh gần nhất vừa chụp"></div>
+          <button id="cam-cancel-rec" type="button" hidden>Huỷ quay</button>
+        </div>
+        <button id="cam-shutter" type="button" aria-label="Chụp một tấm"><span></span></button>
+        <div class="cam-side cam-side-right">
+          <button id="cam-done" type="button">Xong · 0</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="recorder" hidden>
     <video id="rec-preview" autoplay muted playsinline></video>
     <div id="rec-top"><span id="rec-dot"></span><span id="rec-time">00:00</span><span id="rec-res">1080p</span></div>
@@ -123,8 +229,29 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
       <span style="width:64px"></span>
     </div>
   </div>
-  <p id="toast" role="status"></p>
+  <div id="picker-sheet-wrap" hidden>
+    <div id="picker-backdrop"></div>
+    <section id="picker-sheet" data-level="half" role="dialog" aria-modal="true" aria-labelledby="picker-title">
+      <div id="picker-handle" aria-hidden="true"><span></span></div>
+      <div class="row between"><h2 id="picker-title">Chọn dự án</h2>
+        <button id="picker-close" type="button" aria-label="Đóng">✕</button></div>
+      <input id="picker-search" type="search" placeholder="Tìm không dấu, vd: cau vuot, mong" autocomplete="off">
+      <div id="picker-list" role="listbox"></div>
+      <button id="picker-add" class="btn ghost wide" type="button">＋ Tạo mới</button>
+    </section>
+  </div>
+  <div id="fly-layer" aria-hidden="true"></div>
+  <p id="toast" role="status" class="sr-only"></p>
+  <div id="toast-stack" aria-live="polite"></div>
+  <div id="lightbox" hidden>
+    <button id="lightbox-close" type="button" aria-label="Đóng xem lớn">✕</button>
+    <div id="lightbox-media"></div>
+    <p id="lightbox-caption"></p>
+    <button id="lightbox-select" class="btn main" type="button">Chọn mục này</button>
+  </div>
+  <div id="send-success" hidden><div id="success-ring">✓</div><p>Đã gửi xong ✓</p></div>
+  <div id="confetti" aria-hidden="true"></div>
 </main>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

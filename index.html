@@ -5,6 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ảnh & video hiện trường PRO</title>
 <meta name="theme-color" content="#2e1065">
+<script>
+/* Áp dụng sáng/tối ngay từ đầu để không nháy khi mở app:
+   ưu tiên lựa chọn anh đã chạm, chưa chọn thì theo hệ thống iPhone. */
+(function(){try{var t=localStorage.getItem('bfph-theme');
+if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}
+document.documentElement.dataset.theme=t;
+var m=document.querySelector('meta[name="theme-color"]');
+if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement.dataset.theme='light';}})();
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="https://minhchung07x3c-creator.github.io/ung-dung-chup-anh/bf-icon-v3.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -12,7 +21,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh & video hiện trường">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -25,6 +34,14 @@
       <p id="auth-status" class="auth-status">Chưa đăng nhập</p>
       <p id="net-status" hidden></p>
     </div>
+    <!-- Công tắc sáng/tối phỏng theo Lucian UX/UI Prompt #447
+     MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#447 -->
+    <button id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Chuyển giao diện sáng/tối">
+      <span class="tt-stars" aria-hidden="true"></span>
+      <span class="tt-cloud tt-cloud-a" aria-hidden="true"></span>
+      <span class="tt-cloud tt-cloud-b" aria-hidden="true"></span>
+      <span class="tt-knob" aria-hidden="true"><span class="tt-crater tt-crater-a"></span><span class="tt-crater tt-crater-b"></span><span class="tt-crater tt-crater-c"></span></span>
+    </button>
     <button id="login-btn" class="btn login" type="button">Đăng nhập</button>
   </header>
 
@@ -108,6 +125,6 @@
   </div>
   <p id="toast" role="status"></p>
 </main>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

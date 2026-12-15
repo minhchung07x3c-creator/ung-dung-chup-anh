@@ -1551,6 +1551,45 @@ function bind() {
     $('install-box').hidden = true;
   });
 }
+function currentTheme() {
+  return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+}
+function applyTheme(theme, save) {
+  const t = theme === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = t;
+  const btn = $('theme-toggle');
+  if (btn) {
+    btn.setAttribute('aria-checked', t === 'dark' ? 'true' : 'false');
+    btn.setAttribute('aria-label', t === 'dark'
+      ? 'Đang giao diện tối, chạm để chuyển sáng'
+      : 'Đang giao diện sáng, chạm để chuyển tối');
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = t === 'dark' ? '#0b1020' : '#2e1065';
+  if (save) {
+    try { localStorage.setItem('bfph-theme', t); } catch (_) {}
+  }
+}
+function bindThemeToggle() {
+  applyTheme(currentTheme(), false);
+  const btn = $('theme-toggle');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      applyTheme(currentTheme() === 'dark' ? 'light' : 'dark', true);
+    });
+  }
+  // Chưa chọn tay thì đi theo sáng/tối của iPhone khi hệ thống đổi.
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e) => {
+      let saved = '';
+      try { saved = localStorage.getItem('bfph-theme') || ''; } catch (_) {}
+      if (saved !== 'light' && saved !== 'dark') applyTheme(e.matches ? 'dark' : 'light', false);
+    };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  } catch (_) {}
+}
 function renderNet() {
   $('net-status').textContent = navigator.onLine ? '' : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
   $('net-status').hidden = navigator.onLine;
@@ -1560,6 +1599,7 @@ async function init() {
   loadToken();
   loadCatalogCache();
   bind();
+  bindThemeToggle();
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();
   if (!isStandalone()) $('install-box').hidden = false;
   if (isIOS() && !isStandalone()) {

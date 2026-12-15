@@ -1535,7 +1535,7 @@ function openLightbox(it) {
   const selBtn = $('lightbox-select');
   selBtn.hidden = Boolean(it.historyOnly) || (it.buildflowOnly && !it.webViewLink);
   selBtn.textContent = it.buildflowOnly ? 'Mở trên Drive'
-    : (it.selected ? 'Bỏ chọn mục này' : 'Chọn mục này để gán hạng mục');
+    : (it.selected ? 'Bỏ chọn mục này' : 'Chọn mục này để gửi');
   lightboxDriveUrl = it.buildflowOnly ? (it.webViewLink || '') : '';
   box.hidden = false;
 }
@@ -1985,17 +1985,17 @@ function renderStaged() {
       : 'Nháp tự lưu trên máy, đóng app mở lại vẫn còn';
     cloud.classList.toggle('saved', n > 0);
   }
-  $('send-staged').textContent = n ? `Gửi ${n} mục` : 'Gửi';
   const selCount = state.staged.filter(it => it.selected).length;
-  $('selected-count').textContent = `Đã chọn ${selCount}`;
+  $('send-staged').textContent = selCount ? `Gửi ${selCount} mục đã chọn` : 'Gửi · chưa chọn ảnh';
+  $('selected-count').textContent = `Đã chọn ${selCount}/${n}`;
   const defCat = categoriesOf(selectedProject() ? selectedProject().code : '')
     .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
-    <div class="staged${it.selected ? ' selected' : ''}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}">
+    <div class="staged ${it.selected ? 'selected' : 'unselected'}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}" role="button" tabindex="0" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại trong nháp. Chạm để chọn'}">
       ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip"><span class="vid-play" aria-hidden="true"></span>${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="">`}
-      <button type="button" class="pick" data-id="${it.id}" aria-label="Chọn mục này">${it.selected ? '✓' : ''}</button>
+      <button type="button" class="pick" data-id="${it.id}" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại. Chạm để chọn'}">${it.selected ? '✓' : ''}</button>
+      <span class="select-state">${it.selected ? 'Đã chọn · sẽ gửi' : 'Chưa chọn · giữ lại'}</span>
       <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || (defCat ? defCat.name : '')].filter(Boolean).join(' · '))}</span>
-      <button type="button" class="staged-del" data-id="${it.id}" aria-label="Xoá mục này">${trashIcon()}</button>
     </div>`).join('');
 }
 async function addPhotos(files, opts) {
@@ -2032,7 +2032,7 @@ async function addPhotos(files, opts) {
       size: data.byteLength, lastModified: file.lastModified || Date.now(),
       createdAt: Date.now() + added,
       previewUrl: URL.createObjectURL(new Blob([data], { type: finalMime })),
-      selected: false,
+      selected: o.selected != null ? Boolean(o.selected) : true,
       projectCode: o.projectCode != null ? o.projectCode : (proj ? proj.code : ''),
       projectName: o.projectName != null ? o.projectName : (proj ? proj.name : ''),
       categoryId: o.categoryId != null ? o.categoryId : (cat ? cat.id : ''),
@@ -2045,12 +2045,12 @@ async function addPhotos(files, opts) {
       await persistDraft(it);
     } catch (err) {
       draftFailures += 1;
-      toast(`Không lưu được nháp ${name} vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Đừng đóng app, hãy bấm Gửi ngay hoặc xoá bớt file chờ.`, 10000);
+      toast(`Không lưu được nháp ${name} vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Đừng đóng app, hãy bấm Gửi ngay.`, 10000);
     }
     added += 1;
   }
   if (added && !draftFailures && !o.quiet) {
-    toast(`Đã lưu nháp ${state.staged.length} mục trong máy. Xem lại rồi bấm Gửi ${state.staged.length} mục.`);
+    toast(`Đã lưu nháp ${state.staged.length} mục trong máy. Mục đã chọn sẽ gửi, mục chưa chọn giữ lại trong nháp.`);
   }
   renderStaged();
   updateStorageWarning(0);
@@ -2081,63 +2081,297 @@ async function restoreDrafts() {
   }
   renderStaged();
 }
-async function sendStaged() {
-  if (!state.staged.length) return;
+// ---------- Hộp thoại kiểm tra nơi gửi ----------
+// Chỉ mục đã chọn mới vào hộp thoại và được gửi; mục chưa chọn ở lại
+// nháp nguyên vẹn. Xác nhận xong mới đưa vào hàng chờ như luồng cũ.
+function stagedDestination(it, ctx) {
+  const c = ctx || {};
+  const projects = c.projects || [];
+  const curProj = c.currentProject || null;
+  const curCat = c.currentCategory || null;
+  const projCode = it.projectCode || (curProj ? curProj.code : '');
+  const proj = projects.find(p => p.code === projCode) ||
+    (projCode ? { code: projCode, name: it.projectName || projCode } : null);
+  const sameAsCurrent = Boolean(proj && curProj && proj.code === curProj.code);
+  const catId = it.categoryId || (sameAsCurrent && curCat ? curCat.id : '');
+  let catName = it.categoryName || (sameAsCurrent && curCat ? curCat.name : '');
+  if (catId && !catName && c.categories && proj) {
+    const found = (c.categories[proj.code] || []).find(x => x.id === catId);
+    if (found) catName = found.name;
+  }
+  const missing = [];
+  if (!proj) missing.push('project');
+  if (!catId) missing.push('category');
+  const projectLabel = proj
+    ? (proj.name && proj.name !== proj.code ? `${proj.code} — ${proj.name}` : proj.code)
+    : 'Chưa chọn dự án';
+  const categoryLabel = catName || (catId ? 'Hạng mục đã chọn' : 'Chưa chọn hạng mục');
+  return {
+    projectCode: proj ? proj.code : '', projectName: proj ? proj.name : '',
+    projectLabel, categoryId: catId || '', categoryName: catName || '',
+    categoryLabel, note: it.note || c.currentNote || '',
+    missing, valid: missing.length === 0,
+    path: ['Quản lý dự án', projectLabel, categoryLabel].join(' › ')
+  };
+}
+function groupStagedForSend(items, ctx, excludedIds) {
+  const excluded = new Set(excludedIds || []);
+  const groups = [];
+  const byKey = {};
+  for (const it of items || []) {
+    if (!it || !it.selected || excluded.has(it.id)) continue;
+    const dest = stagedDestination(it, ctx);
+    const key = [dest.projectCode, dest.categoryId, dest.categoryName,
+      dest.missing.join('+')].join('|');
+    if (!byKey[key]) {
+      byKey[key] = Object.assign({}, dest, {
+        key, items: [], count: 0, size: 0, notes: []
+      });
+      groups.push(byKey[key]);
+    }
+    const g = byKey[key];
+    g.items.push(it);
+    g.count += 1;
+    g.size += it.size || 0;
+    if (dest.note && !g.notes.includes(dest.note)) g.notes.push(dest.note);
+  }
+  return groups;
+}
+function sendConfirmSummary(groups) {
+  const list = groups || [];
+  const valid = list.filter(g => g.valid);
+  const invalid = list.filter(g => !g.valid);
+  const count = (arr) => arr.reduce((s, g) => s + g.count, 0);
+  const bytes = (arr) => arr.reduce((s, g) => s + g.size, 0);
+  return {
+    total: count(list), validCount: count(valid), invalidCount: count(invalid),
+    totalSize: bytes(list), validSize: bytes(valid),
+    canSend: count(valid) > 0
+  };
+}
+function canConfirmSend(groups) { return sendConfirmSummary(groups).canSend; }
+function createSendConfirmManager(onConfirm) {
+  let open = false;
+  let confirming = false;
+  let groups = [];
+  return {
+    open(nextGroups) {
+      if (open || confirming || !(nextGroups || []).length) return false;
+      groups = nextGroups;
+      open = true;
+      return true;
+    },
+    cancel() {
+      if (!open || confirming) return false;
+      open = false;
+      groups = [];
+      return true;
+    },
+    async confirm() {
+      if (!open || confirming || !canConfirmSend(groups)) return false;
+      confirming = true;
+      const confirmed = groups;
+      open = false;
+      groups = [];
+      try { await onConfirm(confirmed); }
+      finally { confirming = false; }
+      return true;
+    },
+    isOpen: () => open,
+    isConfirming: () => confirming,
+    groups: () => groups
+  };
+}
+const sendConfirmManager = createSendConfirmManager(
+  (groups) => executeSendStaged(groups));
+function currentSendContext() {
   const curProj = selectedProject();
   const curCat = categoriesOf(curProj ? curProj.code : '')
     .find(c => c.id === $('category-select').value);
-  const curNote = $('note').value.trim();
-  const batchId = uid();
-  let added = 0;
-  let skipped = 0;
-  // Gửi từng mục theo đúng dự án/hạng mục đã lưu trong nháp của mục đó.
-  for (const it of state.staged.slice()) {
-    // Mục đang đếm ngược xoá không được xếp hàng gửi.
-    if (isPendingDelete('staged', it.id)) continue;
-    const projCode = it.projectCode || (curProj ? curProj.code : '');
-    const proj = state.projects.find(p => p.code === projCode) ||
-      (projCode ? { code: projCode, name: it.projectName || projCode } : null);
-    const catId = it.categoryId || (proj && curProj && proj.code === curProj.code && curCat ? curCat.id : '');
-    const catName = it.categoryName || (proj && curProj && proj.code === curProj.code && curCat ? curCat.name : '');
-    if (!proj || !catId) { skipped += 1; continue; }
-    const parts = dateParts(it.lastModified || Date.now());
-    try {
-      await queuePut({
-        // Dùng chính mã nháp làm mã file: đóng app giữa chừng rồi gửi lại
-        // vẫn cùng một mã, Drive chống trùng được.
-        id: it.id, kind: 'photo', name: it.name, mime: it.mime, batchId,
-        isVideo: Boolean(it.isVideo),
-        size: it.size, data: it.data, status: 'waiting', error: '',
-        createdAt: Date.now() + added,
-        meta: {
-          photoId: it.id, projectCode: proj.code, projectName: proj.name,
-          categoryId: catId, categoryName: catName, batchId,
-          date: parts.date, takenAt: parts.iso,
-          note: it.note || curNote,
-          source: it.recovered ? 'phone-recovered' : 'phone',
-          // File rất lớn bỏ qua hash để không nạp cả file vào RAM; chống
-          // trùng vẫn dựa vào mã file bfPhotoId.
-          hash: it.size <= 64 * 1024 * 1024
-            ? await sha256Hex(new Blob([it.data], { type: it.mime })) : '',
-          originalName: it.name
-        }
-      });
-    } catch (err) {
-      skipped += 1;
-      toast(`Chưa xếp hàng được ${it.name} (${(err && err.name) || 'lỗi bộ nhớ'}). Mục này vẫn nằm trong nháp, chưa bị xoá.`, 10000);
-      continue;
-    }
-    // Chỉ xoá nháp sau khi mục đã vào hàng chờ thành công.
-    state.staged = state.staged.filter(x => x.id !== it.id);
-    try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
-    await deleteDraft(it.id).catch(() => {});
-    added += 1;
+  return {
+    projects: state.projects, categories: state.categories,
+    currentProject: curProj, currentCategory: curCat,
+    currentNote: $('note').value.trim()
+  };
+}
+function sendConfirmThumb(it) {
+  const media = it.isVideo
+    ? `<video src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="send-confirm-play" aria-hidden="true"></span>`
+    : `<img src="${it.previewUrl}" alt="">`;
+  return `<span class="send-confirm-thumb">${media}</span>`;
+}
+function sendConfirmGroupHtml(g) {
+  const shown = g.items.slice(0, 3);
+  const extra = g.count - shown.length;
+  const missingText = g.missing.map(m =>
+    m === 'project' ? 'chưa chọn dự án' : 'chưa chọn hạng mục').join(' và ');
+  return `<div class="send-confirm-group${g.valid ? '' : ' invalid'}">
+    <div class="send-confirm-group-head">
+      <b>${escapeHtmlPhone(g.projectLabel)}</b>
+      <span class="send-confirm-cat${g.valid ? '' : ' invalid'}">Hạng mục: ${escapeHtmlPhone(g.categoryLabel)}</span>
+    </div>
+    <div class="send-confirm-group-main">
+      <div class="send-confirm-thumbs">${shown.map(sendConfirmThumb).join('')}${extra > 0 ? `<span class="send-confirm-thumb send-confirm-more">+${extra}</span>` : ''}</div>
+      <div class="send-confirm-meta"><b>${g.count} mục · ${formatMB(g.size)}</b>${g.notes.length ? `<span>Ghi chú: ${escapeHtmlPhone(g.notes.join(' • '))}</span>` : ''}</div>
+    </div>
+    ${g.valid
+      ? `<p class="send-confirm-path">Sẽ lưu vào: <b>${escapeHtmlPhone(g.path)}</b></p>`
+      : `<p class="send-confirm-missing">Chưa gửi được nhóm này: ${escapeHtmlPhone(missingText)}. Anh kiểm tra lại rồi chọn đủ dự án/hạng mục.</p>`}
+  </div>`;
+}
+function renderSendConfirm(groups) {
+  const summary = sendConfirmSummary(groups);
+  $('send-confirm-groups').innerHTML = groups.map(sendConfirmGroupHtml).join('');
+  const warn = $('send-confirm-warning');
+  if (summary.invalidCount) {
+    warn.hidden = false;
+    warn.textContent = summary.validCount
+      ? `${summary.invalidCount} mục chưa đủ dự án/hạng mục sẽ giữ lại trong nháp, chưa gửi.`
+      : 'Chưa gửi được: các mục đã chọn còn thiếu dự án hoặc hạng mục.';
+  } else warn.hidden = true;
+  const okBtn = $('send-confirm-ok');
+  okBtn.disabled = !summary.canSend;
+  okBtn.textContent = summary.canSend
+    ? `Đúng rồi, gửi ${summary.validCount} mục` : 'Chưa gửi được';
+  $('send-confirm-cancel').disabled = false;
+}
+function openSendConfirm() {
+  const chosen = state.staged.filter(it => it.selected);
+  if (!chosen.length) {
+    toast('Chưa chọn ảnh nào để gửi. Chạm vào ô ảnh để chọn, mục chưa chọn sẽ giữ lại trong nháp.', 8000);
+    return;
   }
-  renderStaged();
-  if (added) toast(`Đã xếp hàng ${added} mục. Đang gửi…${skipped ? ` Còn ${skipped} mục chưa đủ dự án/hạng mục, vẫn giữ trong nháp.` : ''}`);
-  else if (skipped) toast('Hãy chọn dự án và hạng mục cho các mục trong nháp trước khi gửi.');
-  renderQueue();
-  if (added) { setTab('queue'); processQueue(false); }
+  const pendingIds = chosen.filter(it => isPendingDelete('staged', it.id))
+    .map(it => it.id);
+  const groups = groupStagedForSend(state.staged, currentSendContext(), pendingIds);
+  if (!groups.length) {
+    toast('Các mục đã chọn đang chờ xoá hoàn tác, chưa gửi được.');
+    return;
+  }
+  if (!sendConfirmManager.open(groups)) return;
+  renderSendConfirm(groups);
+  const sheet = $('send-confirm-sheet');
+  sheet.style.transform = '';
+  $('send-confirm-wrap').hidden = false;
+  document.body.classList.add('sheet-open');
+  const focusEl = sendConfirmSummary(groups).canSend
+    ? $('send-confirm-ok') : $('send-confirm-cancel');
+  setTimeout(() => { try { focusEl.focus(); } catch (_) {} }, 60);
+}
+function hideSendConfirm() {
+  $('send-confirm-wrap').hidden = true;
+  $('send-confirm-sheet').style.transform = '';
+  document.body.classList.remove('sheet-open');
+}
+function closeSendConfirm() {
+  if (sendConfirmManager.cancel()) hideSendConfirm();
+}
+async function confirmSendConfirm() {
+  const okBtn = $('send-confirm-ok');
+  if (okBtn.disabled || sendConfirmManager.isConfirming()) return;
+  okBtn.disabled = true;
+  $('send-confirm-cancel').disabled = true;
+  hideSendConfirm();
+  await sendConfirmManager.confirm();
+}
+function bindSendConfirm() {
+  const wrap = $('send-confirm-wrap');
+  if (!wrap || wrap.dataset.bound) return;
+  wrap.dataset.bound = '1';
+  $('send-confirm-backdrop').addEventListener('click', closeSendConfirm);
+  $('send-confirm-close').addEventListener('click', closeSendConfirm);
+  $('send-confirm-cancel').addEventListener('click', closeSendConfirm);
+  $('send-confirm-ok').addEventListener('click', confirmSendConfirm);
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sendConfirmManager.isOpen()) closeSendConfirm();
+  });
+  // Vuốt xuống từ tay nắm để đóng, coi như huỷ gửi, nháp giữ nguyên.
+  const handle = $('send-confirm-handle');
+  const sheet = $('send-confirm-sheet');
+  let startY = null, dy = 0;
+  handle.addEventListener('pointerdown', (e) => {
+    startY = e.clientY; dy = 0;
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  handle.addEventListener('pointermove', (e) => {
+    if (startY == null) return;
+    dy = Math.max(0, e.clientY - startY);
+    sheet.style.transform = `translateY(${dy}px)`;
+  });
+  const finishSwipe = () => {
+    if (startY == null) return;
+    const shouldClose = dy > 70;
+    startY = null; dy = 0;
+    sheet.style.transform = '';
+    if (shouldClose) closeSendConfirm();
+  };
+  handle.addEventListener('pointerup', finishSwipe);
+  handle.addEventListener('pointercancel', finishSwipe);
+}
+function sendStaged() {
+  // Bấm Gửi chỉ mở hộp thoại kiểm tra nơi gửi, chưa xếp hàng/upload.
+  openSendConfirm();
+}
+let sendStagedExecuting = false;
+async function executeSendStaged(groups) {
+  if (sendStagedExecuting) return;
+  sendStagedExecuting = true;
+  try {
+    const summary = sendConfirmSummary(groups);
+    const destById = {};
+    (groups || []).filter(g => g.valid).forEach(g => {
+      g.items.forEach(it => { destById[it.id] = g; });
+    });
+    const batchId = uid();
+    let added = 0;
+    let failed = 0;
+    // Gửi đúng các mục đã chọn và đúng nơi đã xác nhận trong hộp thoại.
+    for (const it of state.staged.slice()) {
+      const dest = destById[it.id];
+      if (!dest || isPendingDelete('staged', it.id)) continue;
+      const parts = dateParts(it.lastModified || Date.now());
+      try {
+        await queuePut({
+          // Dùng chính mã nháp làm mã file: đóng app giữa chừng rồi gửi lại
+          // vẫn cùng một mã, Drive chống trùng được.
+          id: it.id, kind: 'photo', name: it.name, mime: it.mime, batchId,
+          isVideo: Boolean(it.isVideo),
+          size: it.size, data: it.data, status: 'waiting', error: '',
+          createdAt: Date.now() + added,
+          meta: {
+            photoId: it.id, projectCode: dest.projectCode,
+            projectName: dest.projectName,
+            categoryId: dest.categoryId, categoryName: dest.categoryName, batchId,
+            date: parts.date, takenAt: parts.iso,
+            note: dest.note,
+            source: it.recovered ? 'phone-recovered' : 'phone',
+            // File rất lớn bỏ qua hash để không nạp cả file vào RAM; chống
+            // trùng vẫn dựa vào mã file bfPhotoId.
+            hash: it.size <= 64 * 1024 * 1024
+              ? await sha256Hex(new Blob([it.data], { type: it.mime })) : '',
+            originalName: it.name
+          }
+        });
+      } catch (err) {
+        failed += 1;
+        toast(`Chưa xếp hàng được ${it.name} (${(err && err.name) || 'lỗi bộ nhớ'}). Mục này vẫn nằm trong nháp, chưa bị xoá.`, 10000);
+        continue;
+      }
+      // Chỉ xoá nháp sau khi mục đã vào hàng chờ thành công.
+      state.staged = state.staged.filter(x => x.id !== it.id);
+      try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+      await deleteDraft(it.id).catch(() => {});
+      added += 1;
+    }
+    renderStaged();
+    const kept = summary.invalidCount + failed;
+    if (added) toast(`Đã xếp hàng ${added} mục. Đang gửi…${kept ? ` Còn ${kept} mục giữ lại trong nháp.` : ''}`);
+    else if (kept) toast('Chưa gửi được mục nào, các mục vẫn giữ nguyên trong nháp.');
+    renderQueue();
+    if (added) { setTab('queue'); processQueue(false); }
+  } finally {
+    sendStagedExecuting = false;
+  }
 }
 // ---------- Âm thanh khi quay: chọn ở màn hình chính, camera giữ nguyên ----------
 const AUDIO_MODE_KEY = 'bfph-audio-mode';
@@ -2845,10 +3079,10 @@ function bindLongPressSwipe() {
     }
   }, true);
 
-  // Vuốt trái xoá nháp/hàng chờ; touch-action pan-y giữ cuộn dọc.
+  // Vuốt trái xoá hàng chờ; ô nháp chỉ chạm để chọn/bỏ chọn, không vuốt xoá.
   let swipeEl = null, sx = 0, sy = 0, sdx = 0;
   document.addEventListener('pointerdown', (e) => {
-    const el = e.target.closest('.staged,#queue-list li[data-queue-id]');
+    const el = e.target.closest('#queue-list li[data-queue-id]');
     if (!el || e.target.closest('button')) return;
     swipeEl = el; sx = e.clientX; sy = e.clientY; sdx = 0;
   }, { passive: true });
@@ -2873,10 +3107,7 @@ function bindLongPressSwipe() {
     if (!swipeDeleteDecision(dx, dy)) return;
     suppressNextClick = true;
     setTimeout(() => { suppressNextClick = false; }, 400);
-    if (el.classList.contains('staged')) {
-      const it = state.staged.find(x => x.id === el.dataset.id);
-      if (it) await deleteStagedWithUndo(it, el);
-    } else if (el.dataset.queueId) {
+    if (el.dataset.queueId) {
       await deleteQueueWithUndo(el.dataset.queueId, el);
     }
   };
@@ -2954,6 +3185,7 @@ function flyThumbToStrip(item) {
 
 function bindCamera() {
   bindAudioMode();
+  bindSendConfirm();
   $('capture-btn').addEventListener('click', () => openCamera('photo'));
   $('cam-shutter').addEventListener('click', () => {
     if (camMode === 'video') toggleRecording();
@@ -3146,7 +3378,7 @@ function bind() {
     it.selected = !it.selected;
     persistDraftMeta(it).catch(() => {});
     renderStaged();
-    $('lightbox-select').textContent = it.selected ? 'Bỏ chọn mục này' : 'Chọn mục này để gán hạng mục';
+    $('lightbox-select').textContent = it.selected ? 'Bỏ chọn mục này' : 'Chọn mục này để gửi';
   });
   // Kéo xuống làm mới danh mục (chỉ khi đang ở đầu trang, không quay/xem lớn).
   let ptrStartY = null, ptrDy = 0, ptrBusy = false;
@@ -3308,7 +3540,7 @@ function bind() {
       // Chỉ gán cho mục thuộc dự án đang chọn (hoặc chưa có dự án).
       if (it.projectCode && proj && it.projectCode !== proj.code) { skipped += 1; continue; }
       if (proj) { it.projectCode = proj.code; it.projectName = proj.name; }
-      it.categoryId = cat.id; it.categoryName = cat.name; it.selected = false;
+      it.categoryId = cat.id; it.categoryName = cat.name;
       await persistDraftMeta(it).catch(() => toast('Chưa lưu được thay đổi gán hạng mục vào nháp.', 8000));
       done += 1;
     }
@@ -3354,29 +3586,24 @@ function bind() {
     await animateDeleteLeaving(els);
     if (pendingDelete === entry) { entry.phase = 'pending'; finishRemoval(); }
   });
-  $('staging-list').addEventListener('click', async (e) => {
-    const btn = e.target.closest('.staged-del');
-    if (btn) {
-      e.stopPropagation();
-      const it = state.staged.find(x => x.id === btn.dataset.id);
-      if (it) await deleteStagedWithUndo(it, del.closest('.cam-thumb'));
-      return;
-    }
-    const pick = e.target.closest('.pick');
-    if (pick) {
-      e.stopPropagation();
-      const it = state.staged.find(x => x.id === pick.dataset.id);
-      if (it) {
-        it.selected = !it.selected;
-        renderStaged();
-        persistDraftMeta(it).catch(() => {});
-      }
-      return;
-    }
+  const toggleStagedSelected = (it) => {
+    if (!it) return;
+    it.selected = !it.selected;
+    renderStaged();
+    persistDraftMeta(it).catch(() => {});
+  };
+  $('staging-list').addEventListener('click', (e) => {
     const cell = e.target.closest('.staged');
     if (!cell) return;
-    const it = state.staged.find(x => x.id === cell.dataset.id);
-    if (it) openLightbox(it);
+    e.stopPropagation();
+    toggleStagedSelected(state.staged.find(x => x.id === cell.dataset.id));
+  });
+  $('staging-list').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const cell = e.target.closest('.staged');
+    if (!cell || e.target.closest('.pick')) return;
+    e.preventDefault();
+    toggleStagedSelected(state.staged.find(x => x.id === cell.dataset.id));
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') resumeAutoSync();
@@ -3507,5 +3734,7 @@ if (typeof module !== 'undefined') module.exports = {
   requestCamStream,
   buildflowReceipt, buildflowDisplayPath, normalizeBuildflowItems,
   buildflowFilterOptions, filterBuildflowItems, buildflowThumbUrl,
-  buildflowListUrl
+  buildflowListUrl,
+  stagedDestination, groupStagedForSend, sendConfirmSummary,
+  canConfirmSend, createSendConfirmManager
 };

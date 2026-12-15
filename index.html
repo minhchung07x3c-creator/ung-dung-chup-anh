@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh & video hiện trường">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -74,6 +74,7 @@
     <div id="staging" hidden>
       <div class="row between"><h2 id="staging-title">Ảnh & video sắp gửi</h2>
         <button id="clear-staged" class="btn ghost small" type="button">Xoá tất cả</button></div>
+      <p class="muted">Nháp tự lưu trong máy — đóng app mở lại vẫn còn, chưa cần bấm Gửi.</p>
       <div id="staging-list"></div>
       <div class="row assign-row">
         <span id="selected-count">Đã chọn 0</span>
@@ -88,6 +89,7 @@
     <div class="row between"><h2 id="queue-title">Hàng chờ gửi</h2>
       <button id="retry-btn" class="btn ghost small" type="button">Gửi lại</button></div>
     <p id="queue-summary" class="muted">Không có ảnh/video nào đang chờ.</p>
+    <p id="storage-warn" class="warn-text" hidden></p>
     <ul id="queue-list"></ul>
     <div class="row between sent-head"><h2>Đã gửi</h2><span id="sent-summary" class="muted"></span></div>
     <button id="toggle-history" class="btn ghost wide" type="button">Chi tiết lịch sử gửi ▸</button>
@@ -106,6 +108,6 @@
   </div>
   <p id="toast" role="status"></p>
 </main>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>

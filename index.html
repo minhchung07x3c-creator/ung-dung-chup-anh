@@ -24,17 +24,17 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh & video hiện trường">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=18">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <main>
   <header class="hero">
     <div class="hero-main">
-      <div class="logo" aria-hidden="true"><span class="logo-ring"><span class="logo-core"></span></span></div>
+      <div class="logo" aria-hidden="true"><span class="logo-lens"><span class="logo-glass"><span class="logo-shine"></span><span class="logo-mc">M<span class="logo-c">C</span></span></span></span></div>
       <div class="hero-text">
         <h1>Hiện trường <span class="pro">PRO</span></h1>
-        <p class="hero-status">Ảnh &amp; video · <span id="auth-status" class="auth-status">cần đăng nhập</span></p>
+        <p class="hero-status">by <b class="hero-brand">Minh Chung</b> · <span id="auth-status" class="auth-status">cần đăng nhập</span></p>
       </div>
       <!-- Công tắc sáng/tối phỏng theo Lucian UX/UI Prompt #447
        MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#447 -->
@@ -51,7 +51,7 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
     </div>
   </header>
 
-  <div id="ptr" aria-hidden="true"><span id="ptr-spin">↻</span><span id="ptr-text">Kéo xuống để cập nhật danh mục</span></div>
+  <div id="ptr" aria-hidden="true"><span id="ptr-spin" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg></span><span id="ptr-text">Kéo xuống để cập nhật danh mục</span></div>
   <!-- Viên trạng thái gửi dính trên cùng (phỏng Lucian #459 Dynamic Island) -->
   <div id="send-pill" hidden><span id="send-pill-dot"></span><span id="send-pill-text">Đang gửi…</span></div>
 
@@ -61,6 +61,7 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
     <button type="button" class="pill-tab active" data-tab="capture">Chụp</button>
     <button type="button" class="pill-tab" data-tab="queue">Hàng chờ<span id="queue-badge" hidden>0</span></button>
     <button type="button" class="pill-tab" data-tab="history">Lịch sử</button>
+    <button type="button" class="pill-tab" data-tab="buildflow">BuildFlow</button>
   </nav>
 
   <section id="install-box" class="card warn" hidden>
@@ -113,12 +114,21 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
         <span class="capture-action-title">Quay video</span>
         <span class="capture-action-sub">1080p · hiện dung lượng</span>
       </button>
-      <label class="btn gallery" for="gallery-input">🖼️ Chọn ảnh / video</label>
+      <div class="audio-mode-card" aria-label="Âm thanh khi quay">
+        <div class="audio-mode-label">ÂM THANH KHI QUAY</div>
+        <div class="audio-mode-seg" role="group" aria-label="Chọn chế độ âm thanh khi quay">
+          <button type="button" data-audio-mode="voice" aria-pressed="true">Giọng rõ</button>
+          <button type="button" data-audio-mode="site" aria-pressed="false">Hiện trường</button>
+          <button type="button" data-audio-mode="mute" aria-pressed="false">Tắt tiếng</button>
+        </div>
+        <p id="audio-mode-desc" class="audio-mode-desc">Khử tiếng máy/gió, nâng giọng nói khi thuyết minh, nghiệm thu.</p>
+      </div>
+      <label class="btn gallery" for="gallery-input"><span class="gallery-stack" aria-hidden="true"><span class="gs-back"></span><span class="gs-front"><span class="gs-sun"></span><span class="gs-mountain"></span><span class="gs-play"></span></span></span><span>Chọn ảnh / video</span></label>
     </div>
     <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" hidden>
     <input id="video-input" type="file" accept="video/*" capture="environment" hidden>
     <input id="gallery-input" type="file" accept="image/*,video/*,.heic,.heif,.mov,.mp4" multiple hidden>
-    <p id="draft-cloud" class="draft-cloud">☁ Nháp tự lưu trên máy, đóng app mở lại vẫn còn</p>
+    <p id="draft-cloud" class="draft-cloud"><span class="draft-check" aria-hidden="true">✓</span><span id="draft-cloud-text">Nháp tự lưu trên máy, đóng app mở lại vẫn còn</span></p>
     <div id="staging" hidden>
       <div class="row between"><h2 id="staging-title">Ảnh & video sắp gửi</h2>
         <button id="clear-staged" class="btn ghost small" type="button">Xoá tất cả</button></div>
@@ -147,18 +157,18 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
     </div>
     <p id="storage-warn" class="warn-text" hidden></p>
     <div id="storage-meter" hidden>
-      <div class="row between"><span>☁ Bộ nhớ app trên máy</span><b id="storage-pct"></b></div>
+      <div class="row between"><span class="storage-label"><span class="icon3d icon-storage" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"><ellipse cx="24" cy="13" rx="13" ry="6"/><path d="M11 13v22c0 3.3 5.8 6 13 6s13-2.7 13-6V13"/><path d="M11 24c0 3.3 5.8 6 13 6s13-2.7 13-6"/></svg></span>Bộ nhớ app trên máy</span><b id="storage-pct"></b></div>
       <div class="progress storage"><i id="storage-bar"></i></div>
       <p id="storage-text" class="muted"></p>
     </div>
     <ul id="queue-list"></ul>
     <div id="queue-empty" class="empty-state glass-empty">
-      <div class="empty-icon" aria-hidden="true">☁</div>
+      <div class="empty-icon" id="queue-empty-icon" aria-hidden="true"></div>
       <b id="queue-empty-title">Hàng chờ trống</b>
       <span id="queue-empty-text">Chụp xong bấm Gửi, tiến độ % sẽ chạy ở đây.</span>
       <button id="queue-empty-capture" class="btn main" type="button">Chụp ảnh</button>
     </div>
-    <div id="queue-offline" class="offline-state" hidden>☁ Đang mất mạng · ảnh/video vẫn xếp hàng an toàn trong máy, có mạng app tự gửi tiếp.</div>
+    <div id="queue-offline" class="offline-state" hidden><span class="icon3d icon-offline" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"><path d="M10 20a18 18 0 0 1 24-7"/><path d="M38 28a18 18 0 0 1-24 7"/><path d="M9 9l30 30" stroke="#f87171"/><circle cx="24" cy="34" r="2.6" fill="#fff" stroke="none"/></svg></span><span>Đang mất mạng · ảnh/video vẫn xếp hàng an toàn trong máy, có mạng app tự gửi tiếp.</span></div>
   </section>
 
   <section class="card tab-panel" id="tab-history" hidden>
@@ -166,15 +176,24 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
     <div id="history-controls" hidden>
       <div id="history-filters" aria-label="Lọc lịch sử theo hạng mục"></div>
       <div id="history-view-toggle" role="group" aria-label="Kiểu xem lịch sử">
-        <button type="button" data-history-view="grid">▦ Lưới</button>
-        <button type="button" data-history-view="list">☰ Danh sách</button>
+        <button type="button" data-history-view="grid"><svg class="view-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>Lưới</button>
+        <button type="button" data-history-view="list"><svg class="view-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="4.5" cy="18" r="1.3" fill="currentColor" stroke="none"/></svg>Danh sách</button>
       </div>
     </div>
     <button id="toggle-history" class="btn ghost wide" type="button">Chi tiết lịch sử gửi ▸</button>
     <div id="sent-list" hidden></div>
   </section>
 
-  <button id="refresh-btn" class="btn refresh" type="button">↻ Cập nhật danh sách dự án/hạng mục</button>
+  <section class="card tab-panel" id="tab-buildflow" hidden>
+    <div class="row between sent-head"><h2>Ảnh đã về BuildFlow</h2>
+      <button id="bf-refresh" class="btn ghost small" type="button"><svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg> Làm mới</button></div>
+    <p id="bf-summary" class="muted">Xem lại ảnh/video đã gửi lên Drive và trạng thái về thư mục BuildFlow.</p>
+    <div id="bf-filters" aria-label="Lọc ảnh BuildFlow"></div>
+    <div id="bf-content"></div>
+    <p class="muted bf-note">Chỉ xem, không xoá/sửa file trên Drive. “Chờ máy” là đã lên Drive nhưng BuildFlow trên máy tính chưa xác nhận đã xếp vào thư mục.</p>
+  </section>
+
+  <button id="refresh-btn" class="btn refresh" type="button"><svg class="refresh-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v5h-5"/></svg><span>Cập nhật danh sách dự án/hạng mục</span></button>
   <div id="camera" hidden data-mode="photo" aria-label="Camera hiện trường">
     <video id="cam-preview" autoplay muted playsinline></video>
     <div id="cam-grid" aria-hidden="true"></div>
@@ -190,7 +209,7 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
         <span id="cam-rec-estimate" hidden></span>
       </div>
       <div id="cam-top-actions">
-        <button id="cam-flash" type="button" hidden aria-label="Bật/tắt flash">⚡</button>
+        <button id="cam-flash" type="button" hidden aria-label="Bật/tắt flash"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2Z" fill="currentColor"/></svg></button>
         <button id="cam-native" type="button" aria-label="Chụp bằng Camera iPhone cho HDR/chế độ đêm" title="Camera iPhone · HDR/đêm">HDR</button>
       </div>
     </div>
@@ -200,7 +219,7 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
       <button id="cam-fallback-gallery" class="btn" type="button">Chọn ảnh / video từ thư viện</button>
     </div>
     <div id="cam-exposure" hidden>
-      <span aria-hidden="true">☀</span>
+      <span class="exposure-sun" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.5 4.5l2 2M17.5 17.5l2 2M19.5 4.5l-2 2M6.5 17.5l-2 2"/></svg></span>
       <input id="cam-exposure-range" type="range" step="0.1" aria-label="Kéo sáng tối">
     </div>
     <div id="cam-bottom">
@@ -243,6 +262,16 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
   </div>
   <div id="fly-layer" aria-hidden="true"></div>
   <p id="toast" role="status" class="sr-only"></p>
+  <!-- Viên Hoàn tác đếm ngược, phỏng Lucian UX/UI Prompt #470
+       MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#470 -->
+  <button id="delete-undo" type="button" hidden aria-label="Hoàn tác xoá">
+    <span class="delete-undo-ring" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><circle class="ring-bg" cx="12" cy="12" r="10"/><circle id="delete-undo-fg" cx="12" cy="12" r="10"/></svg>
+      <b id="delete-undo-num">5</b>
+    </span>
+    <span>Hoàn tác</span>
+    <svg class="delete-undo-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 3.5 2 6l2.5 2.5"/><path d="M2.5 6h7a4 4 0 0 1 0 8H7"/></svg>
+  </button>
   <div id="toast-stack" aria-live="polite"></div>
   <div id="lightbox" hidden>
     <button id="lightbox-close" type="button" aria-label="Đóng xem lớn">✕</button>
@@ -253,6 +282,6 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
   <div id="send-success" hidden><div id="success-ring">✓</div><p>Đã gửi xong ✓</p></div>
   <div id="confetti" aria-hidden="true"></div>
 </main>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

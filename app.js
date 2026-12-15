@@ -1479,15 +1479,6 @@ function renderCategories() {
     ? cats.map(c => `<option value="${escapeHtmlPhone(c.id)}">${escapeHtmlPhone(c.name)}</option>`).join('')
     : '<option value="">Chưa có hạng mục (thêm ở dưới)</option>';
   if (cats.some(c => c.id === prev)) sel.value = prev;
-  const asel = $('assign-category');
-  if (asel) {
-    const aprev = asel.value;
-    asel.innerHTML = cats.length
-      ? cats.map(c => `<option value="${c.id}">${escapeHtmlPhone(c.name)}</option>`).join('')
-      : '<option value="">Chưa có hạng mục</option>';
-    if (cats.some(c => c.id === aprev)) asel.value = aprev;
-    else if (sel.value) asel.value = sel.value;
-  }
   try {
     if (proj) localStorage.setItem('bfph-last-project', proj.code);
     if (sel.value) localStorage.setItem('bfph-last-category', sel.value);
@@ -2203,6 +2194,22 @@ async function syncSelectedDestination(includeNote) {
   }
   return changed;
 }
+function selectedDestinationLabel(items) {
+  const list = items || [];
+  const chosen = list.filter(it => it && it.selected);
+  const head = `Đã chọn ${chosen.length}/${list.length}`;
+  if (!chosen.length) return head + ' · chạm ô để chọn';
+  const dests = [];
+  const seen = new Set();
+  for (const it of chosen) {
+    const proj = it.projectCode || it.projectName || '';
+    const cat = it.categoryName || '';
+    const key = proj + '|' + cat;
+    if (!seen.has(key)) { seen.add(key); dests.push([proj, cat].filter(Boolean).join(' · ')); }
+  }
+  if (dests.length > 1) return `${head} · ${dests.length} nơi gửi`;
+  return dests[0] ? `${head} · ${dests[0]}` : head + ' · chưa có nơi gửi';
+}
 function renderStaged() {
   const box = $('staging');
   const n = state.staged.length;
@@ -2218,7 +2225,7 @@ function renderStaged() {
   }
   const selCount = state.staged.filter(it => it.selected).length;
   $('send-staged').textContent = selCount ? `Gửi ${selCount} mục đã chọn` : 'Gửi · chưa chọn ảnh';
-  $('selected-count').textContent = `Đã chọn ${selCount}/${n}`;
+  $('selected-count').textContent = selectedDestinationLabel(state.staged);
   const defCat = categoriesOf(selectedProject() ? selectedProject().code : '')
     .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
@@ -3805,24 +3812,6 @@ function bind() {
     const photos = batch.querySelector('.batch-photos');
     if (photos) photos.hidden = !photos.hidden;
   });
-  $('assign-btn').addEventListener('click', async () => {
-    const proj = selectedProject();
-    const cat = categoriesOf(proj ? proj.code : []).find(c => c.id === $('assign-category').value);
-    const chosen = state.staged.filter(it => it.selected);
-    if (!cat || !chosen.length) { toast('Chạm chọn mục rồi chọn hạng mục để gán.'); return; }
-    let done = 0;
-    let skipped = 0;
-    for (const it of chosen) {
-      // Chỉ gán cho mục thuộc dự án đang chọn (hoặc chưa có dự án).
-      if (it.projectCode && proj && it.projectCode !== proj.code) { skipped += 1; continue; }
-      if (proj) { it.projectCode = proj.code; it.projectName = proj.name; }
-      it.categoryId = cat.id; it.categoryName = cat.name;
-      await persistDraftMeta(it).catch(() => toast('Chưa lưu được thay đổi gán hạng mục vào nháp.', 8000));
-      done += 1;
-    }
-    toast(`Đã gán ${done} mục vào ${cat.name}.${skipped ? ` Bỏ qua ${skipped} mục thuộc dự án khác.` : ''}`);
-    renderStaged();
-  });
   $('send-staged').addEventListener('click', sendStaged);
   $('clear-staged').addEventListener('click', async () => {
     const items = state.staged.slice();
@@ -4018,6 +4007,7 @@ if (typeof module !== 'undefined') module.exports = {
   buildflowFilterOptions, filterBuildflowItems, buildflowThumbUrl,
   buildflowListUrl,
   applyDestinationToSelected,
+  selectedDestinationLabel,
   stagedDestination, groupStagedForSend, sendConfirmSummary,
   canConfirmSend, createSendConfirmManager
 };

@@ -158,8 +158,8 @@ form{display:grid;gap:7px}
 .staged.selected .check{display:grid}
 .staged .cat-chip{position:absolute;left:2px;bottom:2px;max-width:calc(100% - 4px);background:rgba(255,255,255,.88);color:#334155;border-radius:99px;padding:1px 6px;font-size:9.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .staged-del{position:absolute;top:2px;left:2px;width:20px;height:20px;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:#be123c;font-size:11px;font-weight:900;cursor:pointer;display:grid;place-items:center;padding:0}
-.assign-row{font-size:12.5px}
-#selected-count{font-weight:800;color:#b45309;white-space:nowrap}
+.selected-line{margin:10px 0 0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+#selected-count{font-weight:800;color:#b45309}
 #queue-list{list-style:none;margin:0;padding:0;display:grid;gap:7px}
 #queue-list li{background:rgba(255,255,255,.6);border:1px solid rgba(226,232,240,.9);border-radius:13px;padding:8px 10px;font-size:12.5px;display:grid;gap:5px}
 .q-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
@@ -753,7 +753,7 @@ main>*,.hero,.card,#pill-tabs,#ptr,#send-pill,.tab-panel{min-width:0;max-width:1
 .card,form,#staging,#queue-list,#queue-list li,#sent-list,.batch,
 #history-controls,.send-panel-main,.glass-empty,#picker-list{
   grid-template-columns:minmax(0,1fr)}
-.hero-main,.hero-sub,.field-row,.row,.q-top,.batch-top,.assign-row,
+.hero-main,.hero-sub,.field-row,.row,.q-top,.batch-top,
 .send-meta,#storage-meter .row{min-width:0;max-width:100%}
 .hero-text,.hero-status-wrap,.field-row>* ,.row>* ,.q-label,
 .batch-top>* ,.send-meta>*{min-width:0}
@@ -772,7 +772,6 @@ main>*,.hero,.card,#pill-tabs,#ptr,#send-pill,.tab-panel{min-width:0;max-width:1
 .capture-action-title,.capture-action-sub{max-width:100%;overflow-wrap:anywhere}
 #staging-list{grid-template-columns:repeat(5,minmax(0,1fr))}
 .staged{min-width:0}
-.assign-row select{flex:1 1 auto;min-width:0}
 #send-panel{grid-template-columns:58px minmax(0,1fr);min-width:0;max-width:100%}
 #send-ring{flex:none}
 .q-label,.q-meta,.batch-proj,.batch-photos span,.history-card span{

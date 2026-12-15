@@ -543,6 +543,7 @@ async function requestToken(interactive) {
           state.token = resp.access_token;
           state.tokenExp = Date.now() + Number(resp.expires_in || 3599) * 1000;
           saveToken();
+          renderAuth();
           resolve(state.token);
         } else reject(new Error('Đăng nhập Google không thành công.'));
       },
@@ -578,14 +579,10 @@ async function driveFetch(url, opts = {}) {
       ? 'Gửi quá lâu không phản hồi (45 giây). Kiểm tra mạng rồi bấm Gửi lại.'
       : `Không kết nối được Google Drive ở bước ${state.step || 'gửi'} (${(e && e.name) || 'lỗi'}: ${(e && e.message) || e}). Kiểm tra mạng rồi bấm Gửi lại.`);
   } finally { if (timer) clearTimeout(timer); }
-  if (res.status === 401) {
-    state.token = ''; state.tokenExp = 0; saveToken(); renderAuth();
-    const err = new Error('Phiên Google đã hết hạn, chạm Đăng nhập để tiếp tục gửi.');
-    err.code = 'auth'; throw err;
-  }
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
+    let msg = `HTTP ${res.status}`; let j = null;
+    try { j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
+    if (isAuthFailure(res.status, j)) throw authError();
     throw new Error('Drive: ' + msg);
   }
   return res;
@@ -666,6 +663,14 @@ function chunkTimeoutMs(bytes) {
   // Timeout theo từng khúc, không còn trần cứng 90 giây cho cả file.
   return Math.min(300000, Math.max(60000, 30000 + Math.round(bytes / 51200) * 1000));
 }
+function isAuthFailure(status, json) {
+  if (status === 401) return true;
+  if (status !== 403 || !json || !json.error) return false;
+  const reasons = (json.error.errors || []).map(e => e && e.reason);
+  if (reasons.includes('insufficientPermissions') || reasons.includes('authError')) return true;
+  return json.error.status === 'PERMISSION_DENIED' &&
+    /permission|insufficient/i.test(json.error.message || '');
+}
 function authError() {
   state.token = ''; state.tokenExp = 0; saveToken(); renderAuth();
   const err = new Error('Phiên Google đã hết hạn, chạm Đăng nhập để tiếp tục gửi.');
@@ -687,7 +692,7 @@ async function xhrSendBlob(url, blob, mime, token, onProgress) {
       let j = {};
       try { j = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
       if (xhr.status >= 200 && xhr.status < 300) resolve(j);
-      else if (xhr.status === 401) reject(authError());
+      else if (isAuthFailure(xhr.status, j)) reject(authError());
       else reject(new Error('Drive: ' + ((j.error && j.error.message) || `HTTP ${xhr.status}`)));
     };
     xhr.onerror = () => reject(new Error(
@@ -746,10 +751,10 @@ async function resumableInit(meta, mime, size) {
   } catch (e) {
     throw new Error('Không mở được phiên gửi nối tiếp tới Google Drive. File vẫn nằm trong hàng chờ.');
   } finally { if (timer) clearTimeout(timer); }
-  if (res.status === 401) throw authError();
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`;
-    try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
+    let msg = `HTTP ${res.status}`; let j = null;
+    try { j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
+    if (isAuthFailure(res.status, j)) throw authError();
     throw new Error('Drive: ' + msg);
   }
   const uri = res.headers.get('Location');
@@ -1114,12 +1119,36 @@ async function processQueue(force) {
   state.sendDone = 0; state.sendTotal = 0;
 }
 // ---------- Giao diện ----------
+let authExpiryTimer = null;
+function isLoggedIn() {
+  return Boolean(state.token && state.tokenExp > Date.now() + 60000);
+}
 function renderAuth() {
-  $('auth-status').textContent = state.token
-    ? (state.email || 'Đã đăng nhập')
-    : 'Chưa đăng nhập · cùng tài khoản Hộp thư';
-  $('login-btn').textContent = state.token ? 'Đăng nhập lại' : 'Đăng nhập';
+  const logged = isLoggedIn();
+  document.documentElement.dataset.auth = logged ? 'on' : 'off';
+  const authEl = $('auth-status');
+  authEl.textContent = logged ? 'đã đăng nhập' : 'cần đăng nhập';
+  authEl.classList.toggle('is-on', logged);
+  authEl.title = logged ? (state.email || 'Đã đăng nhập') : 'Đăng nhập cùng tài khoản Hộp thư';
+  // Đã đăng nhập OK thì ẩn hẳn nút; chỉ hiện lại khi cần đăng nhập.
+  const loginBtn = $('login-btn');
+  loginBtn.hidden = logged;
+  loginBtn.textContent = 'Đăng nhập';
+  renderHeroSub();
   $('config-warn').hidden = Boolean(state.config.clientId);
+  // Phiên hết hạn giữa chừng khi app đang mở: tự hiện lại nút đúng lúc.
+  if (authExpiryTimer) { clearTimeout(authExpiryTimer); authExpiryTimer = null; }
+  if (logged) {
+    const ms = Math.min(state.tokenExp - 60000 - Date.now(), 2147483647);
+    if (ms > 0) authExpiryTimer = setTimeout(renderAuth, ms);
+  }
+}
+function renderHeroSub() {
+  const sub = $('hero-sub');
+  if (!sub) return;
+  // Banner gọn một hàng khi đã đăng nhập và có mạng; mất mạng vẫn hiện
+  // dòng báo mạng riêng, không chuyển thành cần đăng nhập.
+  sub.hidden = isLoggedIn() && navigator.onLine;
 }
 function selectedProject() {
   const code = $('project-select').value;
@@ -1694,8 +1723,8 @@ async function openRecorder() {
   openCamera('video');
 }
 function closeRecorderUI() {
-  const lensSub = document.querySelector('.lens-video .lens-sub');
-  if (lensSub) lensSub.textContent = '1080p · lưu nháp từng giây';
+  const lensSub = document.querySelector('.capture-video .capture-action-sub');
+  if (lensSub) lensSub.textContent = '1080p · hiện dung lượng';
   if (recTimer) { clearInterval(recTimer); recTimer = null; }
   $('recorder').hidden = true;
   $('recorder').classList.remove('recording');
@@ -1869,7 +1898,7 @@ async function toggleRecording() {
     } else {
       const ok = await finishRecording(session, false);
       if (ok) {
-        $('cam-saved').textContent = '✓ Đã dừng & lưu video vào nháp chờ gửi';
+        setCamSaved('✓ Đã lưu video vào nháp', 3500);
         toast('Đã dừng & lưu video vào nháp. Bấm Xong để về màn hình chính rồi Gửi.');
       } else {
         toast('Video đã quay được giữ trong máy nhưng chưa đưa vào nháp được. Mở lại app để khôi phục, đừng xoá app.', 10000);
@@ -1885,10 +1914,10 @@ async function toggleRecording() {
   $('recorder').classList.add('recording');
   $('camera').classList.add('recording');
   $('cam-cancel-rec').hidden = false;
-  $('cam-saved').textContent = 'Đang quay · bấm nút vuông để Dừng & lưu';
+  setCamSaved('');
   updateRecSizeUI(session);
-  const lensSub = document.querySelector('.lens-video .lens-sub');
-  if (lensSub) lensSub.textContent = 'Đang ghi hình · chạm nút đỏ để dừng';
+  const lensSub = document.querySelector('.capture-video .capture-action-sub');
+  if (lensSub) lensSub.textContent = 'Đang ghi hình · chạm để dừng';
   recTimer = setInterval(() => {
     const sec = Math.floor((Date.now() - recStart) / 1000);
     const mmss = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
@@ -1911,19 +1940,33 @@ let camExposureTimer = null, camSuppressFocusUntil = 0;
 function camSessionItems() {
   return camSessionIds.map(id => state.staged.find(it => it.id === id)).filter(Boolean);
 }
+let camSavedTimer = null;
+function setCamSaved(text, hideAfterMs) {
+  const el = $('cam-saved');
+  if (!el) return;
+  if (camSavedTimer) { clearTimeout(camSavedTimer); camSavedTimer = null; }
+  el.textContent = text || '';
+  el.hidden = !text;
+  if (text && hideAfterMs) {
+    camSavedTimer = setTimeout(() => { el.hidden = true; el.textContent = ''; }, hideAfterMs);
+  }
+}
 function updateCamHeader() {
   const proj = selectedProject();
   const cat = categoriesOf(proj ? proj.code : '')
     .find(c => c.id === $('category-select').value);
-  const projectEl = $('cam-project');
-  if (projectEl) projectEl.textContent = proj ? `${proj.code} · ${proj.name}` : 'Hiện trường';
   const n = camSessionItems().length;
-  const count = $('cam-count');
-  if (count) {
-    count.textContent = camMode === 'video'
-      ? `${cat ? cat.name + ' · ' : ''}Video 1080p`
-      : `${cat ? cat.name + ' · ' : ''}Đã chụp ${n} ảnh${n ? ' · ✓ lưu nháp' : ''}`;
+  const modeText = camMode === 'video' ? 'Video 1080p' : `Ảnh${n ? ` · ${n} ảnh` : ''}`;
+  const projectEl = $('cam-project');
+  if (projectEl) {
+    // Một viên gọn trên camera: mã dự án + hạng mục + chế độ/số ảnh.
+    // Tên dự án đầy đủ chỉ giữ ở title, không đẩy tràn ngang.
+    projectEl.textContent = [proj ? proj.code : 'Hiện trường', cat ? cat.name : '', modeText]
+      .filter(Boolean).join(' · ');
+    projectEl.title = proj ? `${proj.code} — ${proj.name}` : 'Hiện trường';
   }
+  const count = $('cam-count');
+  if (count) count.textContent = `Đã chụp ${n} ảnh`;
   const done = $('cam-done');
   if (done) done.textContent = `Xong · ${n}`;
 }
@@ -1969,7 +2012,7 @@ function showCamError(msg) {
   $('cam-error-text').textContent = msg;
   $('cam-error').hidden = false;
   $('cam-shutter').disabled = true;
-  $('cam-saved').textContent = 'Dùng đường dự phòng bên dưới';
+  setCamSaved('');
 }
 async function startCamStream(mode) {
   stopCameraStream();
@@ -2025,13 +2068,7 @@ function setCamModeUI(mode) {
   $('cam-shutter').setAttribute('aria-label',
     camMode === 'video' ? 'Bấm quay video, bấm nữa để dừng và lưu' : 'Chụp một tấm');
   renderCamStrip();
-  if (camMode === 'video') {
-    $('cam-saved').textContent = isRecordingNow()
-      ? 'Đang quay · bấm nút vuông để Dừng & lưu'
-      : 'Bấm nút đỏ để quay · lưu nháp từng giây';
-  } else {
-    $('cam-saved').textContent = 'Chạm nút trắng để chụp liên tục';
-  }
+  setCamSaved('');
 }
 async function switchCamMode(mode) {
   const next = mode === 'video' ? 'video' : 'photo';
@@ -2043,7 +2080,7 @@ async function switchCamMode(mode) {
   }
   setCamModeUI(next);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-  $('cam-saved').textContent = next === 'video' ? 'Đang mở camera quay…' : 'Đang mở camera chụp…';
+  setCamSaved('Đang mở camera…');
   try {
     await startCamStream(next);
     $('cam-error').hidden = true;
@@ -2065,7 +2102,7 @@ async function openCamera(mode) {
   $('cam-zoom').hidden = true;
   $('cam-zoom').innerHTML = '';
   $('cam-exposure').hidden = true;
-  $('cam-saved').textContent = 'Đang mở camera…';
+  setCamSaved('Đang mở camera…');
   renderCamStrip();
   document.body.classList.add('camera-open');
   updateFxMode();
@@ -2085,16 +2122,8 @@ async function openCamera(mode) {
     return;
   }
   camOpening = false;
-  const st = camTrack && camTrack.getSettings ? camTrack.getSettings() : {};
-  if (camMode === 'photo') {
-    $('cam-saved').textContent = (st.width && st.height)
-      ? `Camera sau ${st.width}×${st.height} · chạm nút trắng để chụp`
-      : 'Chạm nút trắng để chụp liên tục';
-  } else {
-    $('cam-saved').textContent = (st.width && st.height)
-      ? `Camera sau ${st.width}×${st.height} · bấm nút đỏ để quay`
-      : 'Bấm nút đỏ để quay · lưu nháp từng giây';
-  }
+  // Không hiện độ phân giải/hướng dẫn ở dải trên: cảnh nét, trạng thái gọn.
+  setCamSaved('');
 }
 async function capturePhoto() {
   if (camBusy || !camStream) return;
@@ -2124,9 +2153,8 @@ async function capturePhoto() {
     if (addedItem) camSessionIds.push(addedItem.id);
     renderCamStrip();
     if (addedItem) flyThumbToStrip(addedItem);
-    $('cam-saved').textContent = result && result.draftFailures
-      ? '⚠️ Tấm vừa chụp chưa lưu bền được, đừng đóng app'
-      : `✓ Đã lưu nháp ${camSessionItems().length} ảnh trong máy`;
+    setCamSaved(result && result.draftFailures
+      ? '⚠️ Tấm vừa chụp chưa lưu bền được, đừng đóng app' : '');
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
   } catch (err) {
     toast('Chưa chụp được tấm này: ' + ((err && err.message) || err));
@@ -2805,7 +2833,7 @@ function applyTheme(theme, save) {
       : 'Đang giao diện sáng, chạm để chuyển tối');
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = t === 'dark' ? '#0b1020' : '#2e1065';
+  if (meta) meta.content = t === 'dark' ? '#0b1020' : '#eef2f5';
   if (save) {
     try { localStorage.setItem('bfph-theme', t); } catch (_) {}
   }
@@ -2833,6 +2861,7 @@ function bindThemeToggle() {
 function renderNet() {
   $('net-status').textContent = navigator.onLine ? '' : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
   $('net-status').hidden = navigator.onLine;
+  renderHeroSub();
   if (!navigator.onLine && state.processing) state.sendState = 'offline';
   renderQueue();
 }

@@ -4,15 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ảnh & video hiện trường PRO</title>
-<meta name="theme-color" content="#2e1065">
+<meta name="theme-color" content="#eef2f5">
 <script>
 /* Áp dụng sáng/tối ngay từ đầu để không nháy khi mở app:
    ưu tiên lựa chọn anh đã chạm, chưa chọn thì theo hệ thống iPhone. */
 (function(){try{var t=localStorage.getItem('bfph-theme');
 if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}
 document.documentElement.dataset.theme=t;
+try{var tk=JSON.parse(localStorage.getItem('bfph-token')||'{}');
+document.documentElement.dataset.auth=(tk.token&&tk.exp>Date.now()+60000)?'on':'off';}
+catch(e2){document.documentElement.dataset.auth='off';}
 var m=document.querySelector('meta[name="theme-color"]');
-if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement.dataset.theme='light';}})();
+if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement.dataset.theme='light';}})();
 </script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="https://minhchung07x3c-creator.github.io/ung-dung-chup-anh/bf-icon-v3.png">
@@ -21,16 +24,17 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Ảnh & video hiện trường">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=14">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
 <main>
   <header class="hero">
     <div class="hero-main">
-      <div class="logo" aria-hidden="true"><svg width="34" height="34" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="#f59e0b" stroke-width="1.7"/><circle cx="12" cy="12" r="4.6" stroke="#e2e8f0" stroke-width="1.5"/><circle cx="12" cy="12" r="1.8" fill="#f59e0b"/><circle cx="9.4" cy="9.2" r="1.1" fill="#fff"/></svg></div>
+      <div class="logo" aria-hidden="true"><span class="logo-ring"><span class="logo-core"></span></span></div>
       <div class="hero-text">
-        <h1>Ảnh & video<br>hiện trường <span class="pro">PRO</span></h1>
+        <h1>Hiện trường <span class="pro">PRO</span></h1>
+        <p class="hero-status">Ảnh &amp; video · <span id="auth-status" class="auth-status">cần đăng nhập</span></p>
       </div>
       <!-- Công tắc sáng/tối phỏng theo Lucian UX/UI Prompt #447
        MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#447 -->
@@ -41,11 +45,8 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
         <span class="tt-knob" aria-hidden="true"><span class="tt-crater tt-crater-a"></span><span class="tt-crater tt-crater-b"></span><span class="tt-crater tt-crater-c"></span></span>
       </button>
     </div>
-    <div class="hero-sub">
-      <div class="hero-status-wrap">
-        <p class="hero-status"><span id="auth-status" class="auth-status">Chưa đăng nhập</span><span class="hero-tagline"> · Chụp · Quay · Gửi · Đồng bộ</span></p>
-        <p id="net-status" hidden></p>
-      </div>
+    <div class="hero-sub" id="hero-sub">
+      <p id="net-status" hidden></p>
       <button id="login-btn" class="btn login" type="button">Đăng nhập</button>
     </div>
   </header>
@@ -101,16 +102,16 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
       <input id="note" maxlength="200" placeholder="Không bắt buộc · vd: Đổ bê tông trục 3–5">
     </div>
     <div class="capture-row">
-      <!-- Nút A ống kính máy ảnh pro (anh đã chốt): thẻ kính + ống kính kim loại -->
-      <button class="btn capture lens-btn lens-photo" id="capture-btn" type="button" data-capture-mode="continuous" aria-label="Chụp ảnh liên tục trong app">
-        <span class="lens" aria-hidden="true"><span class="lens-glass"></span><span class="lens-dot"></span></span>
-        <span class="lens-title">Chụp ảnh</span>
-        <span class="lens-sub">Chụp liên tục trong app</span>
+      <!-- Nút A iPhone tối giản (anh đã chốt): thẻ kính + vòng chụp iPhone -->
+      <button class="btn capture-action capture-photo" id="capture-btn" type="button" data-capture-mode="continuous" aria-label="Chụp ảnh liên tục trong app">
+        <span class="home-shutter" aria-hidden="true"><span class="home-shutter-core"></span></span>
+        <span class="capture-action-title">Chụp ảnh</span>
+        <span class="capture-action-sub">Chụp liên tục</span>
       </button>
-      <button class="btn video lens-btn lens-video" id="record-btn" type="button" aria-label="Quay video 1080p">
-        <span class="lens" aria-hidden="true"><span class="lens-glass"></span><span class="lens-dot"></span></span>
-        <span class="lens-title">Quay video</span>
-        <span class="lens-sub">1080p · lưu nháp từng giây</span>
+      <button class="btn capture-action capture-video" id="record-btn" type="button" aria-label="Quay video 1080p">
+        <span class="home-shutter" aria-hidden="true"><span class="home-shutter-core"></span></span>
+        <span class="capture-action-title">Quay video</span>
+        <span class="capture-action-sub">1080p · hiện dung lượng</span>
       </button>
       <label class="btn gallery" for="gallery-input">🖼️ Chọn ảnh / video</label>
     </div>
@@ -181,10 +182,10 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
     <div id="cam-top">
       <button id="cam-close" type="button" aria-label="Đóng camera">×</button>
       <div id="cam-status">
-        <b id="cam-project">Hiện trường</b>
-        <span id="cam-count">Đã chụp 0 ảnh</span>
-        <span id="cam-saved">Chạm nút tròn để chụp, không thoát ra</span>
-        <span id="cam-rec-info" hidden><span id="cam-rec-dot"></span>REC <b id="cam-rec-time">00:00</b> · <b id="cam-rec-size">0 MB</b> · Lưu nháp từng giây</span>
+        <b id="cam-project">Hiện trường · Ảnh</b>
+        <span id="cam-count" hidden aria-hidden="true">Đã chụp 0 ảnh</span>
+        <span id="cam-saved" hidden role="status"></span>
+        <span id="cam-rec-info" hidden><span id="cam-rec-dot"></span>REC <b id="cam-rec-time">00:00</b> · <b id="cam-rec-size">0 MB</b></span>
         <span id="cam-rec-sizebar" hidden><i id="cam-rec-sizefill"></i></span>
         <span id="cam-rec-estimate" hidden></span>
       </div>
@@ -252,6 +253,6 @@ if(m)m.content=t==='dark'?'#0b1020':'#2e1065';}catch(e){document.documentElement
   <div id="send-success" hidden><div id="success-ring">✓</div><p>Đã gửi xong ✓</p></div>
   <div id="confetti" aria-hidden="true"></div>
 </main>
-<script src="app.js?v=12"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>

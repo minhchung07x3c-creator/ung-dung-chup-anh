@@ -46,7 +46,17 @@ function loadConfig() {
   if (cfg.clientId) saveConfig(cfg);
   return cfg;
 }
-function toast(msg) { $('toast').textContent = msg || ''; }
+let toastTimer = 0;
+function toast(msg, keepMs) {
+  const el = $('toast');
+  el.textContent = msg || '';
+  el.style.opacity = msg ? '1' : '0';
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = 0; }
+  if (msg) {
+    // Thông báo tự mờ đi, không nằm mãi gây hiểu nhầm là vẫn đang gửi.
+    toastTimer = setTimeout(() => { el.style.opacity = '0'; setTimeout(() => { el.textContent = ''; }, 400); }, keepMs || 6000);
+  }
+}
 function isStandalone() {
   return window.matchMedia('(display-mode: standalone)').matches ||
     window.navigator.standalone === true;
@@ -458,6 +468,10 @@ async function processQueue() {
   } finally {
     state.processing = false;
     renderQueue();
+    if (state.sendDone > 0 && state.sendDone >= state.sendTotal) {
+      toast(`Đã gửi xong ${state.sendDone} mục ✓ Laptop sẽ tự đồng bộ về.`, 5000);
+    }
+    state.sendDone = 0; state.sendTotal = 0;
   }
 }
 // ---------- Giao diện ----------

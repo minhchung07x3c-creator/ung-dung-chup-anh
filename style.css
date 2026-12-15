@@ -1232,3 +1232,33 @@ html[data-theme="dark"] #send-confirm-warning{background:rgba(127,29,29,.58);col
   #send-confirm-sheet{animation:none;transition:none}
   .staged{transition:none}
 }
+
+/* ===== v21: Lịch sử ảnh thật từ Drive ===== */
+.history-status{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-bottom:9px;padding:10px 12px;border-radius:15px;border:1px solid var(--item-border);
+  background:var(--item-bg);color:var(--muted);font-size:12px;font-weight:800;line-height:1.45}
+.history-status .btn{flex:none}
+.history-thumb{position:relative;height:96px;border-radius:13px;overflow:hidden;
+  background:linear-gradient(150deg,rgba(100,116,139,.28),rgba(71,85,105,.18));
+  border:1px solid var(--glass-edge)}
+.history-thumb.small{height:52px;width:72px;flex:none;border-radius:11px}
+.history-wait{position:absolute;inset:0;display:grid;place-items:center;padding:8px;
+  text-align:center;font-size:11px;font-weight:850;line-height:1.4;color:var(--muted)}
+.bf-thumb .history-wait{font-size:10px;padding:5px}
+.history-thumb-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.history-thumb .bf-play{z-index:2}
+.history-thumb .media-duration{z-index:2}
+.history-row{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;
+  text-align:left;border:1px solid var(--item-border);border-radius:15px;padding:8px;
+  background:var(--item-bg);color:var(--text);font:inherit;cursor:pointer;min-width:0}
+.history-row-main{display:grid;gap:3px;min-width:0}
+.history-row-main b{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.history-row-main small{font-size:11px;color:var(--muted);font-weight:750;overflow-wrap:anywhere}
+.batch-photos{gap:7px}
+.lightbox-drive{width:min(100%,560px);height:72dvh;border:0;border-radius:16px;
+  background:#020617;box-shadow:0 20px 50px rgba(0,0,0,.6)}
+.lightbox-wait{max-width:min(92vw,420px);padding:22px 18px;border-radius:20px;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);
+  color:#e2e8f0;font-size:14px;font-weight:800;line-height:1.55;text-align:center}
+#lightbox-media{display:grid;justify-items:center;gap:10px;width:100%}
+@media (max-width:340px){.history-thumb{height:82px}.history-thumb.small{width:62px}}

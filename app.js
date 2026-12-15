@@ -639,15 +639,15 @@ function renderStaged() {
   const box = $('staging');
   const n = state.staged.length;
   box.hidden = !n;
-  $('staging-title').textContent = `Ảnh sắp gửi (${n})`;
-  $('send-staged').textContent = n ? `Gửi ${n} ảnh` : 'Gửi ảnh';
+  $('staging-title').textContent = `Ảnh & video sắp gửi (${n})`;
+  $('send-staged').textContent = n ? `Gửi ${n} mục` : 'Gửi';
   const selCount = state.staged.filter(it => it.selected).length;
   $('selected-count').textContent = `Đã chọn ${selCount}`;
   const defCat = categoriesOf(selectedProject() ? selectedProject().code : '')
     .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
     <div class="staged${it.selected ? ' selected' : ''}" data-id="${it.id}">
-      <img src="${it.previewUrl}" alt="">
+      ${it.isVideo ? `<video src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip">🎥 VIDEO</span>` : `<img src="${it.previewUrl}" alt="">`}
       <span class="check">✓</span>
       <span class="cat-chip">${escapeHtmlPhone(it.categoryName || (defCat ? defCat.name : ''))}</span>
       <button type="button" class="staged-del" data-id="${it.id}" aria-label="Xoá ảnh này">✕</button>
@@ -659,10 +659,13 @@ async function addPhotos(files) {
   let added = 0;
   for (const file of Array.from(files || [])) {
     const ext = (file.name.split('.').pop() || '').toLowerCase();
-    const okType = (file.type && file.type.startsWith('image/')) ||
+    const isVideo = (file.type && file.type.startsWith('video/')) ||
+      ['mp4', 'mov', 'm4v', 'webm'].includes(ext);
+    const okType = isVideo || (file.type && file.type.startsWith('image/')) ||
       ['heic', 'heif', 'jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext);
     if (!okType) continue;
-    if (file.size > 50 * 1024 * 1024) { toast(`Ảnh ${file.name} vượt quá 50 MB.`); continue; }
+    const maxBytes = isVideo ? 500 * 1024 * 1024 : 50 * 1024 * 1024;
+    if (file.size > maxBytes) { toast(`${isVideo ? 'Video' : 'Ảnh'} ${file.name} vượt quá ${isVideo ? 500 : 50} MB.`); continue; }
     let data = await file.arrayBuffer();
     let name = file.name;
     let mime = file.type || '';
@@ -674,14 +677,14 @@ async function addPhotos(files) {
       } catch (err) { toast('Không chuyển được ảnh HEIC sang JPG: ' + err.message); }
     }
     state.staged.push({
-      id: uid(), name, mime: mime || 'image/jpeg', data,
+      id: uid(), name, mime: mime || (isVideo ? 'video/mp4' : 'image/jpeg'), data, isVideo,
       size: data.byteLength, lastModified: file.lastModified || Date.now(),
-      previewUrl: URL.createObjectURL(new Blob([data], { type: mime || 'image/jpeg' })),
+      previewUrl: URL.createObjectURL(new Blob([data], { type: mime || (isVideo ? 'video/mp4' : 'image/jpeg') })),
       selected: false, categoryId: '', categoryName: ''
     });
     added += 1;
   }
-  if (added) toast(`Đã chọn ${state.staged.length} ảnh. Xem lại rồi bấm Gửi ${state.staged.length} ảnh.`);
+  if (added) toast(`Đã chọn ${state.staged.length} mục. Xem lại rồi bấm Gửi ${state.staged.length} mục.`);
   renderStaged();
 }
 async function sendStaged() {
@@ -714,10 +717,69 @@ async function sendStaged() {
     added += 1;
   }
   renderStaged();
-  toast(`Đã xếp hàng ${added} ảnh (${proj.code}). Đang gửi…`);
+  toast(`Đã xếp hàng ${added} mục (${proj.code}). Đang gửi…`);
   renderQueue();
   processQueue();
 }
+// Quay video ngay trong app, khóa độ phân giải 1080p (1920x1080).
+// Máy/trình duyệt không hỗ trợ quay trong app thì mở máy quay gốc của iPhone.
+let recStream = null, recRecorder = null, recChunks = [], recTimer = null, recStart = 0;
+async function openRecorder() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+    toast('Máy này chưa quay trong app được, mở máy quay gốc — hãy chọn 1080p trong Cài đặt máy ảnh.');
+    $('video-input').click(); return;
+  }
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 } },
+      audio: true
+    });
+  } catch (err) {
+    toast('Không mở được máy quay: ' + err.message + '. Mở máy quay gốc thay thế.');
+    $('video-input').click(); return;
+  }
+  const track = recStream.getVideoTracks()[0];
+  const st = track && track.getSettings ? track.getSettings() : {};
+  $('rec-res').textContent = (st.width && st.height) ? `${st.width}×${st.height}` : '1080p';
+  $('rec-preview').srcObject = recStream;
+  $('rec-time').textContent = '00:00';
+  $('recorder').hidden = false;
+}
+function closeRecorder() {
+  if (recRecorder && recRecorder.state !== 'inactive') { try { recRecorder.stop(); } catch (_) {} }
+  recRecorder = null; recChunks = [];
+  if (recTimer) { clearInterval(recTimer); recTimer = null; }
+  if (recStream) { recStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); recStream = null; }
+  $('rec-preview').srcObject = null;
+  $('recorder').hidden = true;
+  $('recorder').classList.remove('recording');
+}
+function toggleRecording() {
+  if (recRecorder && recRecorder.state === 'recording') { recRecorder.stop(); return; }
+  if (!recStream) return;
+  const mime = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
+    .find(m => { try { return MediaRecorder.isTypeSupported(m); } catch (_) { return false; } }) || '';
+  recChunks = [];
+  recRecorder = new MediaRecorder(recStream, mime ? { mimeType: mime, videoBitsPerSecond: 8000000 } : { videoBitsPerSecond: 8000000 });
+  recRecorder.ondataavailable = (e) => { if (e.data && e.data.size) recChunks.push(e.data); };
+  recRecorder.onstop = () => {
+    const type = (recRecorder && recRecorder.mimeType) || mime || 'video/mp4';
+    const ext = type.includes('webm') ? 'webm' : 'mp4';
+    const blob = new Blob(recChunks, { type });
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const file = new File([blob], `VID_${stamp}.${ext}`, { type, lastModified: Date.now() });
+    closeRecorder();
+    addPhotos([file]);
+  };
+  recRecorder.start(1000);
+  recStart = Date.now();
+  $('recorder').classList.add('recording');
+  recTimer = setInterval(() => {
+    const sec = Math.floor((Date.now() - recStart) / 1000);
+    $('rec-time').textContent = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
+  }, 500);
+}
+
 function bind() {
   $('save-client-id').addEventListener('click', () => {
     const value = $('client-id-input').value.trim();
@@ -804,6 +866,10 @@ function bind() {
   });
   $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),350); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
+  $('video-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
+  $('record-btn').addEventListener('click', openRecorder);
+  $('rec-cancel').addEventListener('click', closeRecorder);
+  $('rec-toggle').addEventListener('click', toggleRecording);
   $('retry-btn').addEventListener('click', processQueue);
   $('toggle-history').addEventListener('click', () => { const l=$('sent-list'); l.hidden=!l.hidden; $('toggle-history').textContent=l.hidden?'Chi tiết lịch sử gửi ▸':'Chi tiết lịch sử gửi ▾'; });
   $('sent-list').addEventListener('click', (e) => {

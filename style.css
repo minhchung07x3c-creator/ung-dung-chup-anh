@@ -130,19 +130,8 @@ input,select{flex:1;min-width:0;width:100%;border:1px solid rgba(148,163,184,.4)
 .row.between{justify-content:space-between}
 .row input{flex:1}
 form{display:grid;gap:7px}
-#recorder{position:fixed;inset:0;z-index:50;background:#000;display:flex;flex-direction:column}
-#recorder[hidden]{display:none}
-#rec-preview{flex:1;width:100%;height:100%;object-fit:cover;background:#000}
-#rec-top{position:absolute;top:calc(env(safe-area-inset-top) + 14px);left:0;right:0;display:flex;justify-content:center;align-items:center;gap:8px;color:#fff;font-weight:800;font-size:15px;text-shadow:0 1px 6px rgba(0,0,0,.7)}
-#rec-dot{width:12px;height:12px;border-radius:50%;background:#ef4444;opacity:.35}
-#recorder.recording #rec-dot{opacity:1;animation:recblink 1s infinite}
 @keyframes recblink{50%{opacity:.25}}
-#rec-res{background:rgba(0,0,0,.55);border-radius:999px;padding:2px 10px;font-size:12px}
-#rec-actions{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 26px);display:flex;align-items:center;justify-content:space-between;padding:0 28px}
 #rec-cancel{color:#fff;background:rgba(255,255,255,.18);border:0;border-radius:999px;padding:10px 18px;font-weight:800;width:64px}
-#rec-toggle{width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:transparent;display:flex;align-items:center;justify-content:center;padding:0}
-#rec-toggle span{width:56px;height:56px;border-radius:50%;background:#ef4444;transition:all .18s}
-#recorder.recording #rec-toggle span{width:30px;height:30px;border-radius:8px}
 .capture-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.capture-row .gallery{grid-column:1/-1}.btn.video{border:0;border-radius:14px;padding:12px;background:linear-gradient(135deg,#ef4444,#b91c1c);color:#fff;font-size:15.5px;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 16px rgba(185,28,28,.28);cursor:pointer;text-align:center;font-weight:800}.staged video{width:100%;height:100%;object-fit:cover;display:block}.staged .vid-chip{position:absolute;left:6px;top:6px;background:#dc2626;color:#fff;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;z-index:2}
 .btn.capture{border:0;border-radius:14px;padding:12px;background:linear-gradient(135deg,#f59e0b,#d97706);color:#fff;font-size:15.5px;box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 8px 16px rgba(217,119,6,.28)}
 .btn.gallery{border-radius:14px;padding:12px;font-size:15.5px}
@@ -157,7 +146,6 @@ form{display:grid;gap:7px}
 .staged .check{position:absolute;top:2px;right:2px;width:17px;height:17px;border-radius:50%;background:#d97706;color:#fff;font-size:11px;font-weight:900;display:none;place-items:center}
 .staged.selected .check{display:grid}
 .staged .cat-chip{position:absolute;left:2px;bottom:2px;max-width:calc(100% - 4px);background:rgba(255,255,255,.88);color:#334155;border-radius:99px;padding:1px 6px;font-size:9.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.staged-del{position:absolute;top:2px;left:2px;width:20px;height:20px;border:0;border-radius:50%;background:rgba(255,255,255,.92);color:#be123c;font-size:11px;font-weight:900;cursor:pointer;display:grid;place-items:center;padding:0}
 .selected-line{margin:10px 0 0;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
 #selected-count{font-weight:800;color:#b45309}
 #queue-list{list-style:none;margin:0;padding:0;display:grid;gap:7px}
@@ -793,7 +781,6 @@ main>*,.hero,.card,#pill-tabs,#ptr,#send-pill,.tab-panel{min-width:0;max-width:1
 #send-pill-text{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .empty-state,.glass-empty,.offline-state{min-width:0;max-width:100%;overflow-wrap:anywhere}
 #cam-error{max-width:calc(100% - 36px);box-sizing:border-box;overflow-wrap:anywhere}
-#rec-actions{box-sizing:border-box;max-width:100%}
 @media (max-width:380px){
   main{padding-left:max(12px,env(safe-area-inset-left));
     padding-right:max(12px,env(safe-area-inset-right))}
@@ -878,7 +865,6 @@ html[data-theme="dark"] .hero{color:#eef2ff;
   box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 8px 18px rgba(15,23,42,.24)}
 .logo-ring{width:25px;height:25px;border-radius:50%;border:3px solid #fff;
   display:grid;place-items:center;box-sizing:border-box}
-.logo-core{width:10px;height:10px;border-radius:50%;background:#f97316}
 .hero-text{flex:1 1 auto;min-width:0}
 .hero h1{margin:0;font-size:18px;font-weight:800;letter-spacing:-.02em;line-height:1.2;
   color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -948,23 +934,6 @@ html[data-theme="dark"] .hero-brand{color:#e2e8f0}
 
 /* ===== v15b: icon chồng ảnh 3D + check nổi khối (lưu local, chưa up) ===== */
 .btn.gallery{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 12px;cursor:pointer}
-.gallery-stack{position:relative;width:46px;height:42px;flex:none}
-.gs-back,.gs-front{position:absolute;width:36px;height:30px;border-radius:7px;box-sizing:border-box;
-  box-shadow:inset 0 2px 0 rgba(255,255,255,.65),inset 0 -5px 9px rgba(0,0,0,.28),0 7px 13px rgba(15,23,42,.34)}
-.gs-back{left:1px;top:2px;transform:rotate(-9deg);
-  background:linear-gradient(150deg,#fda4af,#e11d48 78%);border:2px solid rgba(255,255,255,.92)}
-.gs-front{right:1px;bottom:1px;transform:rotate(5deg);overflow:hidden;
-  background:linear-gradient(165deg,#7dd3fc,#2563eb 82%);border:2px solid #fff}
-.gs-sun{position:absolute;left:5px;top:4px;width:9px;height:9px;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#fef9c3,#f59e0b 75%);box-shadow:0 0 6px rgba(251,191,36,.85)}
-.gs-mountain{position:absolute;left:-3px;right:-3px;bottom:-2px;height:15px;
-  background:linear-gradient(160deg,#4ade80,#15803d);
-  clip-path:polygon(0 100%,26% 34%,42% 62%,60% 18%,78% 52%,100% 26%,100% 100%)}
-.gs-play{position:absolute;right:2px;bottom:2px;width:15px;height:15px;border-radius:50%;
-  background:radial-gradient(circle at 35% 28%,#475569,#020617 78%);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.55),0 3px 6px rgba(0,0,0,.45)}
-.gs-play::after{content:"";position:absolute;left:6px;top:4px;
-  border-left:6px solid #fff;border-top:3.5px solid transparent;border-bottom:3.5px solid transparent}
 .draft-cloud{display:flex;align-items:center;gap:8px}
 .draft-check{width:26px;height:26px;flex:none;display:grid;place-items:center;border-radius:8px;
   color:#fff;font-size:15px;font-weight:800;line-height:1;
@@ -972,24 +941,9 @@ html[data-theme="dark"] .hero-brand{color:#e2e8f0}
   box-shadow:inset 0 2px 0 rgba(255,255,255,.55),inset 0 -4px 7px rgba(0,0,0,.24),0 6px 12px rgba(22,163,74,.34)}
 
 /* ===== v16: bộ icon 3D + xoá kiểu Lucian #470 (lưu local, chưa up) ===== */
-.icon3d{width:38px;height:38px;flex:none;display:grid;place-items:center;border-radius:12px;
-  box-shadow:inset 0 2px 0 rgba(255,255,255,.55),inset 0 -6px 10px rgba(0,0,0,.28),0 9px 17px rgba(15,23,42,.3)}
-.icon3d svg{width:25px;height:25px}
-.icon-storage{background:linear-gradient(150deg,#38bdf8,#1d4ed8 82%)}
-.icon-tray{background:linear-gradient(150deg,#fb923c,#ea580c 82%)}
-.icon-offline{background:radial-gradient(circle at 32% 26%,#475569,#0f172a 78%);border-radius:50%}
-.icon-search{background:linear-gradient(150deg,#a78bfa,#6d28d9 82%)}
-.icon-history{background:linear-gradient(150deg,#34d399,#047857 82%)}
 .storage-label{display:flex;align-items:center;gap:8px;min-width:0}
-.storage-label .icon3d{width:30px;height:30px;border-radius:9px}
-.storage-label .icon3d svg{width:20px;height:20px}
 .empty-icon{width:auto;height:auto;border:0;background:none;box-shadow:none}
-.empty-icon .icon3d{width:52px;height:52px;border-radius:16px}
-.empty-icon .icon3d svg{width:34px;height:34px}
-.empty-icon .icon-offline{border-radius:50%}
-.offline-state{display:flex;align-items:center;gap:10px}
-.offline-state .icon3d{width:34px;height:34px}
-.offline-state .icon3d svg{width:23px;height:23px}
+.empty-icon .offline-state{display:flex;align-items:center;gap:10px}
 .view-icon{width:16px;height:16px;vertical-align:-3px;margin-right:5px}
 .refresh-icon,#ptr-spin svg{width:16px;height:16px;vertical-align:-3px}
 .btn.refresh{display:flex;align-items:center;justify-content:center;gap:7px}
@@ -1000,32 +954,16 @@ html[data-theme="dark"] .hero-brand{color:#e2e8f0}
 /* Thẻ ảnh/video lịch sử + lightbox */
 .media-card{position:relative;display:block;width:100%;height:100%;overflow:hidden;border-radius:13px;
   box-shadow:inset 0 2px 0 rgba(255,255,255,.5),inset 0 -8px 14px rgba(0,0,0,.3),0 8px 16px rgba(15,23,42,.28)}
-.media-photo{background:linear-gradient(165deg,#7dd3fc,#2563eb 85%)}
-.media-sun{position:absolute;left:9px;top:8px;width:13px;height:13px;border-radius:50%;
-  background:radial-gradient(circle at 35% 30%,#fef9c3,#f59e0b 78%);box-shadow:0 0 9px rgba(251,191,36,.9)}
-.media-mountain{position:absolute;left:-4px;right:-4px;bottom:-3px;height:62%;
-  background:linear-gradient(160deg,#4ade80,#15803d);
-  clip-path:polygon(0 100%,24% 36%,42% 64%,60% 16%,78% 54%,100% 28%,100% 100%)}
-.media-video{background:linear-gradient(160deg,#334155,#020617 85%)}
-.media-play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:30px;height:30px;border-radius:50%;
-  background:radial-gradient(circle at 35% 28%,#f87171,#dc2626 78%);
-  box-shadow:inset 0 2px 0 rgba(255,255,255,.55),0 7px 14px rgba(220,38,38,.45)}
-.media-play::after{content:"";position:absolute;left:12px;top:9px;
-  border-left:9px solid #fff;border-top:6px solid transparent;border-bottom:6px solid transparent}
 .media-duration{position:absolute;right:6px;bottom:5px;font-size:10px;font-weight:900;color:#fff;
   background:rgba(0,0,0,.58);padding:2px 6px;border-radius:999px}
 .history-thumb{padding:0;background:none;border:0}
 .lightbox-placeholder{background:none;border:0;box-shadow:none}
-.lightbox-placeholder .gallery-stack{transform:scale(2.6)}
 .lightbox-placeholder .media-card{width:150px;height:150px;border-radius:26px}
 .staged .vid-chip{display:flex;align-items:center;gap:4px}
-.vid-play{width:0;height:0;border-left:6px solid #fff;border-top:4px solid transparent;border-bottom:4px solid transparent}
 /* Nút thùng rác nắp bật mở (#470) */
 .staged-del,.queue-del,.cam-thumb-del{display:grid;place-items:center;color:#be123c;
   transition:background-color .2s,color .2s,transform .35s cubic-bezier(.34,1.45,.64,1)}
 .queue-del{width:30px;height:30px;border-radius:10px;background:rgba(255,255,255,.75)}
-.staged-del{width:23px;height:23px}
 .cam-thumb-del{width:23px;height:23px}
 .trash-icon{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;
   stroke-linecap:round;stroke-linejoin:round;overflow:visible}
@@ -1037,7 +975,6 @@ html[data-theme="dark"] .hero-brand{color:#e2e8f0}
 .staged-del:hover .trash-lid,.queue-del:hover .trash-lid,.cam-thumb-del:hover .trash-lid,
 .staged-del:active .trash-lid,.queue-del:active .trash-lid,.cam-thumb-del:active .trash-lid{
   transform:translateY(-1.5px) rotate(14deg)}
-.staged-del:active,.queue-del:active,.cam-thumb-del:active{transform:scale(.88)}
 /* Hàng/thẻ rời đi khi xoá */
 .delete-leaving{transition:transform .34s cubic-bezier(.65,0,.35,1),opacity .26s ease,
   height .42s cubic-bezier(.65,0,.35,1) .08s,padding .42s ease .08s,margin .42s ease .08s;
@@ -1064,7 +1001,6 @@ html[data-theme="dark"] .hero-brand{color:#e2e8f0}
 #delete-undo:hover .delete-undo-arrow{transform:rotate(-40deg)}
 @media (prefers-reduced-motion:reduce){
   .delete-leaving,#delete-undo,.delete-undo-arrow,.trash-lid,
-  .staged-del,.queue-del,.cam-thumb-del{transition:none}
   #delete-undo{transform:translate(-50%,0)}
 }
 
@@ -1458,8 +1394,7 @@ body.camera-open #toast-stack{bottom:auto;top:calc(env(safe-area-inset-top) + 64
 .line-icon{display:inline-grid;place-items:center;flex:none;background:none!important;
   border:0!important;box-shadow:none!important;border-radius:0}
 .line-icon svg{display:block;width:26px;height:26px}
-.icon-storage{color:#0284c7}.icon-tray{color:#ea580c}.icon-offline{color:#475569}
-.icon-search{color:#7c3aed}.icon-history{color:#059669}.icon-check{color:#16a34a}
+.icon-storage{color:#0284c7}.icon-tray{color:#ea580c}.icon-offline{color:#475569}.icon-search{color:#7c3aed}.icon-history{color:#059669}.icon-check{color:#16a34a}
 .icon-photo{color:#7c3aed}.icon-video{color:#db2777}.icon-gallery{color:#2563eb}
 .icon-send{color:#ea580c}.icon-pause{color:#c2410c}.icon-play{color:#16a34a}
 .icon-camera{color:#ea580c}.icon-queue{color:#0284c7}.icon-bridge{color:#7c3aed}
@@ -1501,3 +1436,20 @@ html[data-theme="dark"] .line-icon svg{filter:drop-shadow(0 0 5px currentColor)}
 .media-card .line-icon svg{width:44%;height:auto;max-width:54px}
 .media-duration{color:var(--text,#172033);background:rgba(255,255,255,.72)}
 html[data-theme="dark"] .media-duration{color:#fff;background:rgba(0,0,0,.55)}
+
+/* ===== v29: sửa 3 đợt kiểm tra — vừa khung 320px, giảm tốn GPU icon tối ===== */
+html[data-theme="dark"] .line-icon svg{filter:drop-shadow(0 0 3px currentColor)}
+@media (max-width:360px){
+  .hero{padding:11px 10px}
+  .hero-main{gap:7px}
+  .hero h1,.hero .pro{font-size:14.5px}
+  .hero-status{font-size:10px}
+  .pill-tab{font-size:11px;gap:2px;padding-left:1px;padding-right:1px}
+  .tab-icon svg{width:14px;height:14px}
+  #queue-badge{min-width:18px;height:18px;font-size:10.5px;padding:0 4px}
+}
+@media (max-width:340px){
+  .pill-tab{flex-direction:column;gap:1px;min-height:48px;padding:5px 1px;font-size:10.5px}
+  .tab-icon svg{width:15px;height:15px}
+  #queue-badge{position:absolute;top:2px;right:2px;min-width:17px;height:17px}
+}

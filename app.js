@@ -102,19 +102,10 @@ function lineIcon(kind) {
   };
   return `<span class="line-icon icon-${kind}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">${paths[kind] || paths.tray}</svg></span>`;
 }
-function galleryStackHtml() { return lineIcon('gallery'); }
 function formatDuration(sec) {
   const n = Math.round(Number(sec) || 0);
   if (!n) return '';
   return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
-}
-// Thẻ ảnh/video khi không có thumbnail thật: icon nét trần, không bịa ảnh.
-function mediaPlaceholder(isVideo, durationSec) {
-  if (isVideo) {
-    const d = formatDuration(durationSec);
-    return `<span class="media-card media-video" aria-hidden="true">${lineIcon('video')}${d ? `<span class="media-duration">${d}</span>` : ''}</span>`;
-  }
-  return `<span class="media-card media-photo" aria-hidden="true">${lineIcon('photo')}</span>`;
 }
 // Nút thùng rác nắp bật mở, phỏng Lucian UX/UI Prompt #470
 // MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#470
@@ -142,7 +133,8 @@ function createDeleteUndoManager(opts) {
     if (timer) clearTimer(timer);
     timer = 0;
     onChange(null);
-    await entry.commit();
+    try { await entry.commit(); }
+    catch (err) { toast('Chưa xoá được: ' + ((err && err.message) || err), 9000); }
     return true;
   }
   async function start(entry) {
@@ -160,7 +152,8 @@ function createDeleteUndoManager(opts) {
     if (timer) clearTimer(timer);
     timer = 0;
     onChange(null);
-    await entry.restore();
+    try { await entry.restore(); }
+    catch (err) { toast('Chưa hoàn tác được: ' + ((err && err.message) || err), 9000); }
     return true;
   }
   return { start, undo, commitSlot, current: () => slot };
@@ -268,10 +261,10 @@ let idbPromise = null;
 function idb() {
   if (idbPromise) return idbPromise;
   idbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open('bf-photos-queue', 2);
+    const req = indexedDB.open('bf-photos-queue', 3);
     req.onupgradeneeded = () => {
       const db = req.result;
-      for (const store of ['items', 'drafts', 'draftMeta', 'recordings', 'recChunks', 'uploads']) {
+      for (const store of ['items', 'drafts', 'draftMeta', 'recordings', 'recChunks', 'uploads', 'queueData']) {
         if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' });
       }
     };
@@ -308,7 +301,34 @@ async function idbDelete(store, id) {
     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
   });
 }
-function queuePut(item) { return idbPut('items', item); }
+async function idbGet(store, id) {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(store).objectStore(store).get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+// Dữ liệu file hàng chờ để riêng store queueData: vẽ hàng chờ chỉ đọc
+// metadata nhẹ, không nạp mọi video vào RAM. Ghi dữ liệu trước, bản ghi
+// sau: đóng app giữa chừng chỉ thừa dữ liệu mồ côi, không mất file.
+async function queuePut(item) {
+  const record = Object.assign({}, item);
+  const data = item.data; const blob = item.blob;
+  delete record.data; delete record.blob;
+  if (data || blob) {
+    const bytes = data || await blob.arrayBuffer();
+    await idbPut('queueData', { id: item.id, data: bytes });
+  }
+  await idbPut('items', record);
+}
+async function queueDataGet(id) {
+  const row = await idbGet('queueData', id).catch(() => null);
+  if (row && row.data) return row.data;
+  // Bản cũ (trước v29) để dữ liệu ngay trong items.
+  const legacy = await idbGet('items', id).catch(() => null);
+  return legacy && legacy.data ? legacy.data : null;
+}
 async function queueAll() {
   const items = await idbAll('items');
   return items.sort((a, b) => a.createdAt - b.createdAt);
@@ -316,6 +336,7 @@ async function queueAll() {
 async function queueDelete(id) {
   await idbDelete('items', id);
   await idbDelete('uploads', id).catch(() => {});
+  await idbDelete('queueData', id).catch(() => {});
 }
 // Trạng thái gửi (nhỏ) tách khỏi dữ liệu file (lớn) trong hàng chờ.
 function persistUploadState(item) {
@@ -341,6 +362,18 @@ async function queueAllMerged() {
       status: u.status || it.status, error: u.error || ''
     });
   });
+  for (const it of items) {
+    if (it.data) {
+      // Chuyển dữ liệu inline của bản cũ sang queueData một lần.
+      try {
+        await idbPut('queueData', { id: it.id, data: it.data });
+        const record = Object.assign({}, it);
+        delete record.data; delete record.blob;
+        await idbPut('items', record);
+      } catch (_) { /* giữ nguyên bản cũ, lần sau thử lại */ }
+    }
+    delete it.data; delete it.blob;
+  }
   items.forEach(it => { if (it.status === 'paused') pausedQueueIds.add(it.id); });
   return items;
 }
@@ -354,8 +387,16 @@ function draftMetaRecord(it) {
     projectName: it.projectName || '', note: it.note || '', recovered: Boolean(it.recovered)
   };
 }
+function stagedBlob(it) {
+  if (!it) return null;
+  if (it.blob) return it.blob;
+  if (it.data) return new Blob([it.data], { type: it.mime || 'application/octet-stream' });
+  return null;
+}
 async function persistDraft(it) {
-  await idbPut('drafts', { id: it.id, data: it.data });
+  const blob = stagedBlob(it);
+  const data = it.data || (blob ? await blob.arrayBuffer() : null);
+  await idbPut('drafts', { id: it.id, data });
   await idbPut('draftMeta', draftMetaRecord(it));
 }
 function persistDraftMeta(it) { return idbPut('draftMeta', draftMetaRecord(it)); }
@@ -388,6 +429,12 @@ function selectQueueItems(items, now, force) {
 
 // ---------- v27: tạm dừng/gửi tiếp từng mục ----------
 const pausedQueueIds = new Set();
+// Khoá mục ngay khi bắt đầu xoá (trước mọi await) để vòng gửi không
+// kịp nhặt mục đang chờ xoá.
+const deletingQueueIds = new Set();
+function isQueueDeleting(id) {
+  return deletingQueueIds.has(id) || isPendingDelete('queue', id);
+}
 const activeUploadXhrs = new Map();
 function pausedUploadError() {
   const err = new Error('Đã tạm dừng gửi mục này.');
@@ -714,14 +761,21 @@ function matchHistoryDriveItem(entry, items) {
   }
   const candidates = list.filter(i => i.name && entry.name && i.name === entry.name);
   if (!candidates.length) return null;
-  if (candidates.length === 1) return candidates[0];
+  // Trùng tên chưa đủ: phải khớp dự án hoặc hạng mục, tránh gắn nhầm
+  // ảnh của dự án khác khi chỉ có một file trùng tên.
+  const hasIdentity = Boolean(entry.projectCode || entry.categoryId || entry.categoryName);
+  const identified = hasIdentity ? candidates.filter(i =>
+    (entry.projectCode && i.projectCode === entry.projectCode) ||
+    (entry.categoryId && i.categoryId === entry.categoryId) ||
+    (entry.categoryName && i.categoryName === entry.categoryName)) : candidates;
+  if (!identified.length) return null;
   const score = (i) =>
     (entry.projectCode && i.projectCode === entry.projectCode ? 4 : 0) +
     (entry.categoryId && i.categoryId === entry.categoryId ? 3 : 0) +
     (entry.categoryName && i.categoryName === entry.categoryName ? 3 : 0) +
     (entry.date && i.date === entry.date ? 2 : 0) +
     (Boolean(entry.isVideo) === Boolean(i.isVideo) ? 1 : 0);
-  return candidates.slice().sort((a, b) =>
+  return identified.slice().sort((a, b) =>
     score(b) - score(a) ||
     Math.abs(Date.parse(a.createdTime || 0) - (entry.sentAt || 0)) -
     Math.abs(Date.parse(b.createdTime || 0) - (entry.sentAt || 0)))[0];
@@ -852,15 +906,32 @@ function buildflowThumbUrl(link, size) {
   if (!url) return '';
   return /=s\d+(-c)?$/.test(url) ? url.replace(/=s\d+(-c)?$/, '=s' + (size || 400)) : url;
 }
-function buildflowListUrl(inboxId) {
+function buildflowListUrl(inboxId, pageToken) {
   const q = `trashed = false and '${escQ(inboxId)}' in parents and ` +
     `(appProperties has { key='bfType' and value='photo' } or ` +
     `appProperties has { key='bfType' and value='photo-meta' })`;
-  const fields = 'files(id,name,mimeType,size,createdTime,thumbnailLink,webViewLink,' +
+  const fields = 'nextPageToken,files(id,name,mimeType,size,createdTime,thumbnailLink,webViewLink,' +
     'appProperties,videoMediaMetadata(durationMillis))';
   return 'https://www.googleapis.com/drive/v3/files?q=' + encodeURIComponent(q) +
     '&fields=' + encodeURIComponent(fields) +
-    '&pageSize=100&orderBy=' + encodeURIComponent('createdTime desc') + '&spaces=drive';
+    '&pageSize=1000&orderBy=' + encodeURIComponent('createdTime desc') + '&spaces=drive' +
+    (pageToken ? '&pageToken=' + encodeURIComponent(pageToken) : '');
+}
+// Đọc hết các trang Hộp đến (mỗi mục gồm file + sidecar nên 100 file cũ
+// chỉ hiện ~50 mục). Trần 20 trang để tránh vòng lặp vô hạn.
+async function fetchAllBuildflowFiles(inboxId) {
+  const files = []; const seen = new Set();
+  let pageToken = '';
+  for (let page = 0; page < 20; page += 1) {
+    const res = await driveFetch(buildflowListUrl(inboxId, pageToken));
+    const j = await res.json();
+    for (const f of j.files || []) {
+      if (f && f.id && !seen.has(f.id)) { seen.add(f.id); files.push(f); }
+    }
+    pageToken = j.nextPageToken || '';
+    if (!pageToken) break;
+  }
+  return files;
 }
 
 function swipeDeleteDecision(dx, dy) {
@@ -1013,6 +1084,12 @@ function parseOAuthReturn() {
   // Đăng nhập kiểu chuyển trang trên iPhone: Google trả token ở phần #.
   if (!location.hash || location.hash.length < 2) return;
   const p = new URLSearchParams(location.hash.slice(1));
+  const oauthError = p.get('error');
+  if (oauthError) {
+    toast(oauthError === 'access_denied'
+      ? 'Đăng nhập Google bị huỷ.'
+      : 'Đăng nhập Google lỗi: ' + (p.get('error_description') || oauthError), 9000);
+  }
   const token = p.get('access_token');
   if (token) {
     state.token = token;
@@ -1134,18 +1211,65 @@ async function driveDownloadJson(fileId) {
   const res = await driveFetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`);
   return res.json();
 }
+// Hợp nhất danh mục Drive với dự án/hạng mục cục bộ chưa đồng bộ xong
+// (bản ghi còn trong hàng chờ): cập nhật danh mục không được xoá mất
+// mục vừa tạo ngoại tuyến khỏi ô chọn.
+function mergeCatalog(localProjects, localCategories, driveProjects, driveCategories, pending) {
+  const pend = pending || {};
+  const pendProjects = new Set(pend.projectCodes || []);
+  const pendCats = new Set(pend.categoryIds || []);
+  const projects = (driveProjects || []).slice();
+  const seenP = new Set(projects.map(p => p && p.code));
+  for (const p of localProjects || []) {
+    if (p && p.code && pendProjects.has(p.code) && !seenP.has(p.code)) {
+      projects.push(p); seenP.add(p.code);
+    }
+  }
+  const categories = {};
+  const srcCats = driveCategories || {};
+  for (const code of Object.keys(srcCats)) {
+    categories[code] = Array.isArray(srcCats[code]) ? srcCats[code].slice() : srcCats[code];
+  }
+  const locCats = localCategories || {};
+  for (const code of Object.keys(locCats)) {
+    for (const c of locCats[code] || []) {
+      if (!c || !pendCats.has(c.id)) continue;
+      if (!Array.isArray(categories[code])) categories[code] = [];
+      if (!categories[code].some(x => x && x.id === c.id)) categories[code].push(c);
+    }
+  }
+  return { projects, categories };
+}
 async function refreshCatalog(showMsg) {
   try {
     await ensureFolders();
     const pf = await driveFind('projects.json', state.rootId, 'application/json');
     const cf = await driveFind('categories.json', state.rootId, 'application/json');
+    let driveProjects = null; let driveCategories = null;
     if (pf) {
       const data = await driveDownloadJson(pf.id);
-      if (Array.isArray(data.projects)) state.projects = data.projects;
+      if (Array.isArray(data.projects)) driveProjects = data.projects;
     }
     if (cf) {
       const data = await driveDownloadJson(cf.id);
-      if (data.categories) state.categories = data.categories;
+      if (data.categories) driveCategories = data.categories;
+    }
+    if (driveProjects || driveCategories) {
+      const queued = await queueAllMerged().catch(() => []);
+      const pending = { projectCodes: [], categoryIds: [] };
+      for (const it of queued) {
+        if (it.kind !== 'record' || !it.record) continue;
+        if (it.record.type === 'project' && it.record.project) {
+          pending.projectCodes.push(it.record.project.code);
+        }
+        if (it.record.type === 'category' && it.record.category) {
+          pending.categoryIds.push(it.record.category.id);
+        }
+      }
+      const merged = mergeCatalog(state.projects, state.categories,
+        driveProjects || state.projects, driveCategories || state.categories, pending);
+      state.projects = merged.projects;
+      state.categories = merged.categories;
     }
     cacheCatalog();
     renderProjects();
@@ -1183,16 +1307,15 @@ function authError() {
   const err = new Error('Phiên Google đã hết hạn, chạm Đăng nhập để tiếp tục gửi.');
   err.code = 'auth'; return err;
 }
-async function xhrSendBlob(url, blob, mime, token, onProgress, itemId) {
-  // File nhỏ: gửi byte thô một mạch như cũ (ổn định trên iPhone).
-  const bytes = await blob.arrayBuffer();
+async function xhrSendBody(url, body, contentType, token, onProgress, itemId) {
+  // Gửi Blob trực tiếp, không nạp thêm bản sao ArrayBuffer vào RAM.
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const unregister = registerUploadXhr(itemId, xhr);
     xhr.open('POST', url);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.setRequestHeader('Content-Type', mime);
-    xhr.timeout = chunkTimeoutMs(bytes.byteLength);
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.timeout = chunkTimeoutMs(body ? body.size : 0);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0 && onProgress) onProgress(e.loaded, e.total);
     };
@@ -1208,22 +1331,33 @@ async function xhrSendBlob(url, blob, mime, token, onProgress, itemId) {
     xhr.ontimeout = () => reject(new Error(
       'Tải file lên quá lâu không xong. File vẫn nằm trong hàng chờ, app sẽ tự thử lại.'));
     xhr.onabort = () => { unregister(); reject(pausedUploadError()); };
-    const settle = () => unregister();
-    xhr.addEventListener('loadend', settle);
-    xhr.send(bytes);
+    xhr.addEventListener('loadend', () => unregister());
+    xhr.send(body);
   });
 }
 async function driveUpload(meta, blob, onProgress, onCreated, itemId) {
-  // Gửi thẳng nội dung file trước, gắn tên/thư mục/thông tin sau.
+  // Multipart: metadata (tên/thư mục/appProperties chống trùng) đi cùng
+  // nội dung ngay từ đầu, không còn cửa sổ file mồ côi không thông tin
+  // nếu app đóng đúng lúc Drive vừa nhận file.
   const mime = meta.mimeType || blob.type || 'application/octet-stream';
   const token = await ensureToken(false);
-  const created = await xhrSendBlob(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id',
-    blob, mime, token, onProgress, itemId);
+  const boundary = 'bfph-' + uid().replace(/[^a-zA-Z0-9]/g, '');
+  const metaJson = JSON.stringify({
+    name: meta.name || 'file', mimeType: mime,
+    parents: meta.parents || [], appProperties: meta.appProperties || {}
+  });
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metaJson}\r\n` +
+    `--${boundary}\r\nContent-Type: ${mime}\r\n\r\n`,
+    blob,
+    `\r\n--${boundary}--\r\n`
+  ], { type: `multipart/related; boundary=${boundary}` });
+  const created = await xhrSendBody(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,appProperties',
+    body, body.type, token, onProgress, itemId);
   if (!created.id) throw new Error('Drive không trả mã file sau khi tải lên, app sẽ kiểm tra chống trùng rồi thử lại.');
-  // Lưu mã file ngay, trước bước gắn thông tin, để không tải lại nếu bước sau lỗi.
   if (onCreated) await onCreated(created.id);
-  return drivePatchFile(created.id, meta);
+  return created;
 }
 async function drivePatchFile(fileId, meta) {
   const patch = { name: meta.name || 'file' };
@@ -1279,7 +1413,7 @@ function xhrPutChunk(sessionUri, bytes, contentRange, mime, onChunkProgress, ite
     xhr.open('PUT', sessionUri);
     if (mime) xhr.setRequestHeader('Content-Type', mime);
     xhr.setRequestHeader('Content-Range', contentRange);
-    xhr.timeout = chunkTimeoutMs(bytes ? bytes.byteLength : 0);
+    xhr.timeout = chunkTimeoutMs(bytes ? (bytes.size != null ? bytes.size : bytes.byteLength) : 0);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && onChunkProgress) onChunkProgress(e.loaded);
     };
@@ -1329,7 +1463,7 @@ async function driveUploadResumable(item, meta, blob, onProgress) {
   while (offset < total) {
     throwIfQueuePaused(item);
     const plan = chunkPlan(offset, total, UPLOAD_CHUNK);
-    const bytes = await blob.slice(plan.start, plan.end).arrayBuffer();
+    const bytes = blob.slice(plan.start, plan.end);
     // Không báo % theo byte đang bay: chỉ 308/final mới là Drive đã nhận.
     const res = await xhrPutChunk(item.sessionUri, bytes, plan.contentRange, mime, null, item.id);
     if (res.status === 308) {
@@ -1356,12 +1490,87 @@ async function driveUploadResumable(item, meta, blob, onProgress) {
   }
   throw new Error('Drive chưa xác nhận nhận đủ file. App sẽ kiểm tra lại ở lần thử sau.');
 }
+// SHA-256 tăng dần theo khúc 4 MB: không nạp cả file vào RAM.
+// WebCrypto digest không hỗ trợ streaming nên tự tính; harness đối chiếu
+// với vector chuẩn. File >64 MB vẫn bỏ qua hash ở nơi gọi (chống trùng
+// chính dựa vào bfPhotoId).
+const SHA256_K = [
+  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+function createSha256() {
+  let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,
+    0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  let buf = new Uint8Array(0);
+  let total = 0;
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  function processBlock(data, off) {
+    const w = new Int32Array(64);
+    for (let i = 0; i < 16; i += 1) {
+      const j = off + i * 4;
+      w[i] = (data[j] << 24) | (data[j + 1] << 16) | (data[j + 2] << 8) | data[j + 3];
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) | 0;
+    }
+    let [a, b, c, d, e, f, g, hh] = h;
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (hh + S1 + ch + SHA256_K[i] + w[i]) | 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) | 0;
+      hh = g; g = f; f = e; e = (d + t1) | 0;
+      d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    h = [(h[0] + a) | 0, (h[1] + b) | 0, (h[2] + c) | 0, (h[3] + d) | 0,
+      (h[4] + e) | 0, (h[5] + f) | 0, (h[6] + g) | 0, (h[7] + hh) | 0];
+  }
+  return {
+    update(chunk) {
+      const data = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+      total += data.length;
+      const merged = new Uint8Array(buf.length + data.length);
+      merged.set(buf); merged.set(data, buf.length);
+      let off = 0;
+      while (off + 64 <= merged.length) { processBlock(merged, off); off += 64; }
+      buf = merged.slice(off);
+    },
+    digestHex() {
+      const bitLenHi = Math.floor(total / 0x20000000);
+      const bitLenLo = (total << 3) >>> 0;
+      const padLen = ((56 - (total % 64)) + 64) % 64;
+      const tail = new Uint8Array(buf.length + padLen + 8);
+      tail.set(buf);
+      tail[buf.length] = 0x80;
+      const n = tail.length;
+      tail[n - 8] = (bitLenHi >>> 24) & 255; tail[n - 7] = (bitLenHi >>> 16) & 255;
+      tail[n - 6] = (bitLenHi >>> 8) & 255; tail[n - 5] = bitLenHi & 255;
+      tail[n - 4] = (bitLenLo >>> 24) & 255; tail[n - 3] = (bitLenLo >>> 16) & 255;
+      tail[n - 2] = (bitLenLo >>> 8) & 255; tail[n - 1] = bitLenLo & 255;
+      for (let off = 0; off + 64 <= tail.length; off += 64) processBlock(tail, off);
+      return h.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+    }
+  };
+}
 async function sha256Hex(blob) {
   try {
-    if (!crypto.subtle) return '';
-    const buf = await blob.arrayBuffer();
-    const digest = await crypto.subtle.digest('SHA-256', buf);
-    return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+    if (!blob) return '';
+    const hasher = createSha256();
+    const STEP = 4 * 1024 * 1024;
+    for (let off = 0; off < blob.size; off += STEP) {
+      const buf = await blob.slice(off, Math.min(blob.size, off + STEP)).arrayBuffer();
+      hasher.update(new Uint8Array(buf));
+    }
+    return hasher.digestHex();
   } catch (_) { return ''; }
 }
 // ---------- Gửi hàng chờ ----------
@@ -1389,6 +1598,7 @@ function scheduleRetryTimer(items) {
 async function resumeAutoSync() {
   // Mở app/quay lại foreground: tự gửi hàng chờ còn tồn và cập nhật
   // danh sách dự án/hạng mục nếu còn token, không cần bấm gì.
+  await restoreDrafts().catch(() => {});
   await resetStuckSending();
   renderQueue();
   if (state.token && state.tokenExp > Date.now() + 60000) {
@@ -1399,9 +1609,11 @@ async function resumeAutoSync() {
 async function uploadQueuePhoto(item, onProgress) {
   throwIfQueuePaused(item);
   const m = item.meta;
-  const blob = item.data
-    ? new Blob([item.data], { type: item.mime || 'application/octet-stream' })
-    : item.blob;
+  let blob = stagedBlob(item);
+  if (!blob) {
+    const data = await queueDataGet(item.id);
+    if (data) blob = new Blob([data], { type: item.mime || 'application/octet-stream' });
+  }
   if (!blob || !blob.size) {
     throw new Error('File chờ trên điện thoại đã hỏng dữ liệu. Hãy xoá mục chờ đó và chọn lại file.');
   }
@@ -1545,7 +1757,7 @@ async function processQueue(force) {
   if (state.processing) { state.queueRerun = true; renderQueue(); return; }
   if (!navigator.onLine) { state.sendState = 'offline'; renderQueue(); return; }
   const all = (await queueAllMerged().catch(() => []))
-    .filter(it => !isPendingDelete('queue', it.id));
+    .filter(it => !isQueueDeleting(it.id));
   const items = selectQueueItems(all, Date.now(), Boolean(force));
   if (!items.length) { scheduleRetryTimer(all); renderQueue(); return; }
   if (!state.token || state.tokenExp <= Date.now() + 60000) {
@@ -1577,17 +1789,25 @@ async function processQueue(force) {
   updateFxMode();
   renderQueue();
   let stopAll = false;
+  let folderRetry = false;
   try {
     state.step = 'tìm thư mục hộp đến';
     await ensureFolders();
+    state.folderRetryAttempts = 0;
   } catch (err) {
     toast(err.message);
     stopAll = true;
+    // Lỗi bước chuẩn bị (mạng thoáng qua) cũng tự hẹn thử lại, trừ
+    // hết phiên/mất mạng hẳn thì chờ đăng nhập/có mạng.
+    if ((!err || err.code !== 'auth') && navigator.onLine) {
+      folderRetry = true;
+      state.folderRetryAttempts = (state.folderRetryAttempts || 0) + 1;
+    }
   }
   if (!stopAll) {
     for (const item of items) {
       // Mục đang chờ xoá (đếm ngược hoàn tác) không được gửi lên Drive.
-      if (isPendingDelete('queue', item.id) || isQueuePaused(item)) continue;
+      if (isQueueDeleting(item.id) || isQueuePaused(item)) continue;
       if (!navigator.onLine) {
         state.sendState = 'offline';
         toast('Mất mạng.'); break;
@@ -1623,6 +1843,7 @@ async function processQueue(force) {
           });
           state.progress[item.id] = { loaded: item.size || 0, total: item.size || 1, done: true };
         }
+        if (isQueueDeleting(item.id)) continue;
         // Chỉ ghi lịch sử + xoá khỏi máy sau khi Drive xác nhận đủ file và sidecar.
         logSent(item);
         await queueDelete(item.id);
@@ -1663,17 +1884,30 @@ async function processQueue(force) {
   updateFxMode();
   const remaining = await queueAllMerged().catch(() => []);
   scheduleRetryTimer(remaining);
+  if (folderRetry && remaining.some(it => !isQueueDeleting(it.id) && !isQueuePaused(it))) {
+    if (state.retryTimer) clearTimeout(state.retryTimer);
+    state.retryTimer = setTimeout(() => {
+      state.retryTimer = 0; processQueue(false);
+    }, backoffMs(state.folderRetryAttempts || 1));
+  }
   const shouldRerun = Boolean(state.queueRerun && navigator.onLine &&
     state.token && state.tokenExp > Date.now() + 60000 &&
-    selectQueueItems(remaining.filter(it => !isPendingDelete('queue', it.id)), Date.now(), false).length);
+    selectQueueItems(remaining.filter(it => !isQueueDeleting(it.id)), Date.now(), false).length);
   state.queueRerun = false;
   if (!remaining.length && state.sendState === 'sending') state.sendState = '';
+  const doneCount = state.sendDone;
+  if (!remaining.length) {
+    // Gửi xong hẳn: dọn panel 100%/danh sách đã xong để hàng chờ trống
+    // hiện đúng, không nhìn như còn mục chờ.
+    state.doneRows = []; state.batchItems = []; state.progress = {};
+    state.sendBytesDone = 0; state.sendBytesTotal = 0; state.speedSamples = [];
+  }
   renderQueue();
-  if (state.sendDone > 0 && !remaining.length) {
-    toast(`Đã gửi xong ${state.sendDone} mục ✓ Laptop sẽ tự đồng bộ về.`, 5000);
+  if (doneCount > 0 && !remaining.length) {
+    toast(`Đã gửi xong ${doneCount} mục ✓ Laptop sẽ tự đồng bộ về.`, 5000);
     celebrateSendDone();
-  } else if (state.sendDone > 0) {
-    toast(`Đã gửi ${state.sendDone} mục. Còn ${remaining.length} mục trong hàng chờ, app sẽ tự thử lại.`, 5000);
+  } else if (doneCount > 0) {
+    toast(`Đã gửi ${doneCount} mục. Còn ${remaining.length} mục trong hàng chờ, app sẽ tự thử lại.`, 5000);
   }
   state.sendDone = 0; state.sendTotal = 0;
   if (shouldRerun) processQueue(false);
@@ -1799,8 +2033,17 @@ async function deleteStagedWithUndo(it, sourceEl) {
     kind: 'staged', ids: [it.id], phase: 'leaving',
     commit: async () => {
       finishRemoval();
-      await deleteDraft(it.id).catch(() => {});
-      try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+      try {
+        await deleteDraft(it.id);
+        try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+      } catch (err) {
+        if (!state.staged.some(x => x.id === it.id)) {
+          state.staged.splice(Math.min(idx, state.staged.length), 0, it);
+        }
+        renderStaged();
+        if (typeof renderCamStrip === 'function') renderCamStrip();
+        toast('Chưa xoá được nháp ' + it.name + ': ' + ((err && err.message) || err), 9000);
+      }
     },
     restore: async () => {
       cancelDeleteLeaving(els);
@@ -1940,6 +2183,7 @@ async function loadLightboxDriveMedia(it, driveId) {
     const res = await fetch(driveMediaUrl(driveId), {
       headers: { Authorization: `Bearer ${token}` }
     });
+    if (seq !== lightboxLoadSeq) return;
     if (!res.ok) {
       let msg = `HTTP ${res.status}`; let j = null;
       try { j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
@@ -2009,8 +2253,12 @@ async function loadLightboxDriveMedia(it, driveId) {
       ((err && err.message) || err) +
       (authMsg ? ' Đóng hộp này, chạm Đăng nhập ở màn hình chính rồi mở lại video. Mở bằng Safari thì Safari chưa có phiên đăng nhập của app đã cài.' : ''));
   } finally {
-    lightboxReader = null;
-    if (showWait) hideBusy();
+    // Chỉ phiên tải hiện tại mới được dọn reader/hộp chờ; tải cũ kết
+    // thúc muộn không xoá tham chiếu của tải mới.
+    if (seq === lightboxLoadSeq) {
+      lightboxReader = null;
+      if (showWait) hideBusy();
+    }
   }
 }
 function showLightboxMediaError(it, driveId, message) {
@@ -2079,6 +2327,7 @@ function openLightbox(it) {
 }
 function closeLightbox() {
   stopLightboxMedia();
+  hideBusy();
   const box = $('lightbox');
   if (box) box.hidden = true;
   const media = $('lightbox-media');
@@ -2197,9 +2446,8 @@ async function ensureHistoryDrive(force) {
     if (!state.inboxId) {
       state.historyDriveItems = [];
     } else {
-      const res = await driveFetch(buildflowListUrl(state.inboxId));
-      const j = await res.json();
-      state.historyDriveItems = normalizeBuildflowItems(j.files || [], {}, state.projects);
+      const files = await fetchAllBuildflowFiles(state.inboxId);
+      state.historyDriveItems = normalizeBuildflowItems(files, {}, state.projects);
       if (!state.bfLoaded) state.bfItems = state.historyDriveItems;
     }
     state.historyStale = false;
@@ -2305,6 +2553,21 @@ function renderSent() {
 
 // ---------- Tab BuildFlow: tải + hiện lưới (chỉ xem, không sửa Drive) ----------
 const bfThumbCache = new Map();
+const BF_THUMB_CACHE_MAX = 60;
+function thumbCacheSet(cache, key, url, revoke) {
+  if (cache.has(key)) {
+    const old = cache.get(key);
+    cache.delete(key);
+    if (old !== url && revoke) revoke(old);
+  }
+  cache.set(key, url);
+  while (cache.size > BF_THUMB_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    const evicted = cache.get(oldest);
+    cache.delete(oldest);
+    if (revoke) revoke(evicted);
+  }
+}
 function bfEmptyHtml(kind, title, text) {
   return `<div class="empty-state glass-empty">
     <div class="empty-icon" aria-hidden="true">${lineIcon(kind)}</div>
@@ -2395,7 +2658,11 @@ async function loadDriveThumb(img, it, size) {
   if (!url || !img) return false;
   const cacheKey = (it.id || url) + '@' + (size || 400);
   const show = (src) => { img.src = src; img.hidden = false; };
-  if (bfThumbCache.has(cacheKey)) { show(bfThumbCache.get(cacheKey)); return true; }
+  if (bfThumbCache.has(cacheKey)) {
+    const hit = bfThumbCache.get(cacheKey);
+    bfThumbCache.delete(cacheKey); bfThumbCache.set(cacheKey, hit);
+    show(hit); return true;
+  }
   try {
     // Thumbnail Drive cần xác thực: tải bằng token rồi hiện blob,
     // không tải file gốc nặng về chỉ để hiện lưới/xem lớn.
@@ -2403,7 +2670,9 @@ async function loadDriveThumb(img, it, size) {
       headers: { Authorization: `Bearer ${state.token}` } });
     if (!res.ok) throw new Error('thumb ' + res.status);
     const blobUrl = URL.createObjectURL(await res.blob());
-    bfThumbCache.set(cacheKey, blobUrl);
+    thumbCacheSet(bfThumbCache, cacheKey, blobUrl, (u) => {
+      if (String(u).startsWith('blob:')) { try { URL.revokeObjectURL(u); } catch (_) {} }
+    });
     show(blobUrl);
     return true;
   } catch (_) {
@@ -2445,9 +2714,8 @@ async function loadBuildflow(showMsg) {
     if (!state.inboxId) {
       state.bfItems = []; state.bfLoaded = true; return;
     }
-    const res = await driveFetch(buildflowListUrl(state.inboxId));
-    const j = await res.json();
-    let items = normalizeBuildflowItems(j.files || [], {}, state.projects);
+    const files = await fetchAllBuildflowFiles(state.inboxId);
+    let items = normalizeBuildflowItems(files, {}, state.projects);
     // Mục đã có dấu xác nhận: đọc sidecar JSON (nhỏ) để lấy đường dẫn
     // đầy đủ + tên dự án. Lỗi từng file thì bỏ qua, giữ đường dẫn suy từ
     // metadata dự án/hạng mục.
@@ -2457,7 +2725,7 @@ async function loadBuildflow(showMsg) {
       catch (_) {}
     }));
     if (Object.keys(jsonByPhotoId).length) {
-      items = normalizeBuildflowItems(j.files || [], jsonByPhotoId, state.projects);
+      items = normalizeBuildflowItems(files, jsonByPhotoId, state.projects);
     }
     state.bfItems = items;
     state.bfLoaded = true;
@@ -2635,8 +2903,14 @@ async function renderQueueNow() {
   }
   const offlineBox = $('queue-offline');
   if (offlineBox) offlineBox.hidden = navigator.onLine || !items.length;
-  renderSent();
-  updateStorageWarning(sum.bytes);
+  // Lịch sử ẩn không dựng lại DOM mỗi lần tiến độ gửi; mở tab Lịch sử
+  // sẽ vẽ mới. Ước lượng bộ nhớ cũng giãn cách, trừ khi đang xem hàng chờ.
+  if (state.tab === 'history') renderSent();
+  const nowMs = Date.now();
+  if (state.tab === 'queue' || nowMs - (state.lastStorageCheckAt || 0) > 10000) {
+    state.lastStorageCheckAt = nowMs;
+    updateStorageWarning(sum.bytes);
+  }
 }
 async function heicToJpegBytes(file) {
   // Windows không xem trước được HEIC của iPhone, nên chuyển sang JPG
@@ -2727,13 +3001,11 @@ function renderStaged() {
   const selCount = state.staged.filter(it => it.selected).length;
   $('send-staged').textContent = selCount ? `Gửi ${selCount} mục đã chọn` : 'Gửi · chưa chọn ảnh';
   $('selected-count').textContent = selectedDestinationLabel(state.staged);
-  const defCat = categoriesOf(selectedProject() ? selectedProject().code : '')
-    .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
     <div class="staged ${it.selected ? 'selected' : 'unselected'}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}" role="button" tabindex="0" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại trong nháp. Chạm để chọn'}">
       ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip">${lineIcon('play')}${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="" loading="lazy" decoding="async">`}
       <button type="button" class="pick" data-id="${it.id}" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại. Chạm để chọn'}">${it.selected ? '✓' : ''}</button>
-      <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || (defCat ? defCat.name : '')].filter(Boolean).join(' · '))}</span>
+      <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || 'Chưa chọn hạng mục'].filter(Boolean).join(' · '))}</span>
     </div>`).join('');
 }
 async function addPhotos(files, opts) {
@@ -2758,31 +3030,40 @@ async function addPhotos(files, opts) {
     .find(c => c.id === $('category-select').value);
   let added = 0;
   let draftFailures = 0;
+  const skippedUnsupported = [];
   for (const file of Array.from(files || [])) {
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     const isVideo = (file.type && file.type.startsWith('video/')) ||
       ['mp4', 'mov', 'm4v', 'webm'].includes(ext);
     const okType = isVideo || (file.type && file.type.startsWith('image/')) ||
       ['heic', 'heif', 'jpg', 'jpeg', 'png', 'webp', 'gif'].includes(ext);
-    if (!okType) continue;
+    if (!okType) { skippedUnsupported.push(file.name); continue; }
     const maxBytes = isVideo ? 500 * 1024 * 1024 : 50 * 1024 * 1024;
     if (file.size > maxBytes) { toast(`${isVideo ? 'Video' : 'Ảnh'} ${file.name} vượt quá ${isVideo ? 500 : 50} MB.`); continue; }
-    let data = await file.arrayBuffer();
+    // Giữ Blob gốc (file-backed) thay vì nạp ArrayBuffer: video lớn
+    // không nhân bản sao vào RAM. Chỉ khi ghi nháp bền mới chuyển đổi
+    // tạm thời trong persistDraft.
+    let blob = file;
     let name = file.name;
     let mime = file.type || '';
     if (ext === 'heic' || ext === 'heif' || /heic|heif/.test(mime)) {
       try {
-        data = await heicToJpegBytes(file);
+        const jpegBytes = await heicToJpegBytes(file);
+        blob = new Blob([jpegBytes], { type: 'image/jpeg' });
         name = file.name.replace(/\.[^.]+$/, '') + '.jpg';
         mime = 'image/jpeg';
-      } catch (err) { toast('Không chuyển được ảnh HEIC sang JPG: ' + err.message); }
+      } catch (err) {
+        mime = file.type || 'image/heic';
+        toast('Không chuyển được ảnh HEIC ' + file.name + ' sang JPG (' +
+          ((err && err.message) || err) + '). App giữ file HEIC gốc; máy tính/BuildFlow có thể chưa xem trước được.', 10000);
+      }
     }
     const finalMime = mime || (isVideo ? 'video/mp4' : 'image/jpeg');
     const it = {
-      id: uid(), name, mime: finalMime, data, isVideo,
-      size: data.byteLength, lastModified: file.lastModified || Date.now(),
+      id: uid(), name, mime: finalMime, blob, isVideo,
+      size: blob.size, lastModified: file.lastModified || Date.now(),
       createdAt: Date.now() + added,
-      previewUrl: URL.createObjectURL(new Blob([data], { type: finalMime })),
+      previewUrl: URL.createObjectURL(blob),
       selected: o.selected != null ? Boolean(o.selected) : true,
       projectCode: o.projectCode != null ? o.projectCode : (proj ? proj.code : ''),
       projectName: o.projectName != null ? o.projectName : (proj ? proj.name : ''),
@@ -2803,7 +3084,10 @@ async function addPhotos(files, opts) {
     if (o.__busyUpdate) o.__busyUpdate({ loaded: busyDoneBytes, total: o.__busyTotal || totalBytes });
     if (added % 3 === 0) await busyYield();
   }
-  if (added && !draftFailures && !o.quiet) {
+  if (skippedUnsupported.length) {
+    toast('Bỏ qua ' + skippedUnsupported.length + ' file không hỗ trợ: ' +
+      skippedUnsupported.slice(0, 3).join(', ') +
+      (skippedUnsupported.length > 3 ? '…' : ''), 9000);
   }
   renderStaged();
   updateStorageWarning(0);
@@ -2811,22 +3095,29 @@ async function addPhotos(files, opts) {
 }
 async function restoreDrafts() {
   // Khôi phục nháp sắp gửi khi mở app (kèm dự án/hạng mục/ghi chú đã lưu).
+  // Chỉ đánh dấu đã khôi phục sau khi đọc thành công để lần mở/quay lại
+  // app sau còn thử lại nếu lần này lỗi.
   if (state.draftsRestored) return;
-  state.draftsRestored = true;
   try {
     const [metas, datas] = await Promise.all([idbAll('draftMeta'), idbAll('drafts')]);
     const dataById = {};
     datas.forEach(d => { dataById[d.id] = d.data; });
     metas.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    let missingData = 0;
     for (const meta of metas) {
       const data = dataById[meta.id];
-      if (!data || state.staged.some(it => it.id === meta.id)) continue;
+      if (!data) { missingData += 1; continue; }
+      if (state.staged.some(it => it.id === meta.id)) continue;
+      const blob = data instanceof Blob ? data
+        : new Blob([data], { type: meta.mime || 'application/octet-stream' });
       state.staged.push(Object.assign({}, meta, {
-        data,
-        previewUrl: URL.createObjectURL(new Blob([data], { type: meta.mime || 'application/octet-stream' }))
+        blob,
+        previewUrl: URL.createObjectURL(blob)
       }));
     }
-    if (state.staged.length) {
+    state.draftsRestored = true;
+    if (missingData) {
+      toast(missingData + ' nháp chỉ còn thông tin, mất dữ liệu file trong máy nên không khôi phục được.', 10000);
     }
   } catch (err) {
     toast('Không đọc được nháp đã lưu trong máy: ' + ((err && err.message) || err), 10000);
@@ -3094,19 +3385,19 @@ async function executeSendStaged(groups, busyShown) {
           // vẫn cùng một mã, Drive chống trùng được.
           id: it.id, kind: 'photo', name: it.name, mime: it.mime, batchId,
           isVideo: Boolean(it.isVideo),
-          size: it.size, data: it.data, status: 'waiting', error: '',
+          size: it.size, blob: stagedBlob(it), status: 'waiting', error: '',
           createdAt: Date.now() + added,
           meta: {
             photoId: it.id, projectCode: dest.projectCode,
             projectName: dest.projectName,
             categoryId: dest.categoryId, categoryName: dest.categoryName, batchId,
             date: parts.date, takenAt: parts.iso,
-            note: dest.note,
+            note: it.note != null ? it.note : dest.note,
             source: it.recovered ? 'phone-recovered' : 'phone',
             // File rất lớn bỏ qua hash để không nạp cả file vào RAM; chống
             // trùng vẫn dựa vào mã file bfPhotoId.
             hash: it.size <= 64 * 1024 * 1024
-              ? await sha256Hex(new Blob([it.data], { type: it.mime })) : '',
+              ? await sha256Hex(stagedBlob(it)) : '',
             originalName: it.name
           }
         });
@@ -3268,8 +3559,6 @@ function closeRecorderUI() {
   const lensSub = document.querySelector('.capture-video .capture-action-sub');
   if (lensSub) lensSub.textContent = VIDEO_QUALITIES[videoQuality].label + ' · hiện dung lượng';
   if (recTimer) { clearInterval(recTimer); recTimer = null; }
-  $('recorder').hidden = true;
-  $('recorder').classList.remove('recording');
   $('camera').classList.remove('recording');
   $('cam-cancel-rec').hidden = true;
   $('cam-rec-time').textContent = '00:00';
@@ -3289,17 +3578,25 @@ async function deleteRecordingSession(sessionId) {
 async function assembleRecording(session) {
   const chunks = (await idbAll('recChunks'))
     .filter(c => c.sessionId === session.id)
-    .sort((a, b) => a.seq - b.seq);
-  const parts = chunks.map(c => c.data);
+    .map(c => ({ seq: c.seq, data: c.data }));
   if (recSession && recSession.id === session.id && recRamFallback.length) {
-    parts.push(...recRamFallback);
+    for (const entry of recRamFallback) {
+      // Chunk giữ RAM kèm số thứ tự thật, ghép đúng vị trí trong video.
+      if (entry && typeof entry.seq === 'number') {
+        chunks.push({ seq: entry.seq, data: entry.blob });
+      } else if (entry) {
+        chunks.push({ seq: Number.MAX_SAFE_INTEGER, data: entry });
+      }
+    }
   }
+  chunks.sort((a, b) => a.seq - b.seq);
+  const parts = chunks.map(c => c.data).filter(Boolean);
   if (!parts.length) return null;
   return new Blob(parts, { type: session.mime || 'video/mp4' });
 }
 async function finishRecording(session, recovered) {
   const blob = await assembleRecording(session);
-  if (!blob || !blob.size) { await deleteRecordingSession(session.id); return false; }
+  if (!blob || !blob.size) { await deleteRecordingSession(session.id); return 'empty'; }
   const ext = (session.mime || '').includes('webm') ? 'webm' : 'mp4';
   const stamp = new Date(session.startedAt || Date.now()).toISOString()
     .replace(/[-:T]/g, '').slice(0, 14);
@@ -3326,8 +3623,10 @@ async function recoverRecordings() {
     for (const session of sessions) {
       if (recSession && session.id === recSession.id) continue;
       const ok = await finishRecording(session, true);
-      if (ok) {
+      if (ok === true) {
         toast('Đã khôi phục một video quay dở vào nháp.', 8000);
+      } else if (ok === false) {
+        toast('Một video quay dở chưa khôi phục vào nháp được. Dữ liệu vẫn giữ trong máy, đừng xoá app.', 10000);
       }
     }
   } catch (err) {
@@ -3337,7 +3636,12 @@ async function recoverRecordings() {
 function cancelRecorder() {
   if (recRecorder && recRecorder.state === 'recording') {
     recCancelled = true;
-    try { recRecorder.stop(); } catch (_) { closeRecorderUI(); }
+    recStopping = true;
+    try { recRecorder.stop(); } catch (err) {
+      recCancelled = false; recStopping = false; recRecorder = null; recSession = null;
+      closeRecorderUI();
+      toast('Chưa huỷ quay được: ' + ((err && err.message) || err), 9000);
+    }
     return;
   }
   closeRecorderUI();
@@ -3379,7 +3683,10 @@ function updateRecSizeUI(session) {
 async function toggleRecording() {
   if (recRecorder && recRecorder.state === 'recording') {
     recStopping = true;
-    recRecorder.stop();
+    try { recRecorder.stop(); } catch (err) {
+      recStopping = false;
+      toast('Chưa dừng quay được: ' + ((err && err.message) || err), 9000);
+    }
     return;
   }
   if (recStopping || recStarting) return;
@@ -3397,62 +3704,87 @@ async function toggleRecording() {
     categoryId: cat ? cat.id : '', categoryName: cat ? cat.name : '',
     note: $('note').value.trim(), chunkCount: 0, bytes: 0
   };
+  const session = recSession;
   recSeq = 0; recRamFallback = []; recCancelled = false;
   recWarned100 = false; recWarned200 = false;
   recWriteChain = Promise.resolve();
   try {
-    await idbPut('recordings', recSession);
-  } catch (err) {
-    toast(`Không lưu được phiên quay vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Video vẫn quay được nhưng đóng app giữa chừng có thể mất.`, 10000);
-  }
-  recRecorder = new MediaRecorder(recStream,
-    recorderOptionsForMode(mime, audioMode, recStream.getAudioTracks().length > 0, videoQuality));
-  const session = recSession;
-  recRecorder.ondataavailable = (e) => {
-    if (!e.data || !e.data.size) return;
-    const seq = recSeq++;
-    const blob = e.data;
-    recWriteChain = recWriteChain.then(async () => {
-      try {
-        const data = await blob.arrayBuffer();
-        await idbPut('recChunks', {
-          id: session.id + ':' + seq, sessionId: session.id, seq,
-          data, size: data.byteLength, createdAt: Date.now()
-        });
-        session.chunkCount = seq + 1;
-        session.bytes = (session.bytes || 0) + data.byteLength;
-        updateRecSizeUI(session);
-        await idbPut('recordings', session).catch(() => {});
-      } catch (err) {
-        recRamFallback.push(blob);
-        toast('Một đoạn video chưa ghi được xuống máy, đang giữ tạm trong bộ nhớ. Đừng đóng app tới khi quay xong.', 10000);
-      }
-    });
-  };
-  recRecorder.onstop = async () => {
-    updateFxMode();
-    const wasCancelled = recCancelled;
-    recCancelled = false; recStopping = false;
-    closeRecorderUI();
-    await recWriteChain.catch(() => {});
-    if (wasCancelled) {
-      await deleteRecordingSession(session.id);
-    } else {
-      const ok = await finishRecording(session, false);
-      if (ok) {
-        setCamSaved('✓ Đã lưu video vào nháp', 3500);
-      } else {
-        toast('Video đã quay được giữ trong máy nhưng chưa đưa vào nháp được. Mở lại app để khôi phục, đừng xoá app.', 10000);
-      }
+    try {
+      await idbPut('recordings', session);
+    } catch (err) {
+      toast(`Không lưu được phiên quay vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Video vẫn quay được nhưng đóng app giữa chừng có thể mất.`, 10000);
     }
+    recRecorder = new MediaRecorder(recStream,
+      recorderOptionsForMode(mime, audioMode, recStream.getAudioTracks().length > 0, videoQuality));
+    recRecorder.ondataavailable = (e) => {
+      if (!e.data || !e.data.size) return;
+      const seq = recSeq++;
+      const blob = e.data;
+      recWriteChain = recWriteChain.then(async () => {
+        try {
+          const data = await blob.arrayBuffer();
+          await idbPut('recChunks', {
+            id: session.id + ':' + seq, sessionId: session.id, seq,
+            data, size: data.byteLength, createdAt: Date.now()
+          });
+          session.chunkCount = Math.max(session.chunkCount || 0, seq + 1);
+          session.bytes = (session.bytes || 0) + data.byteLength;
+          updateRecSizeUI(session);
+          await idbPut('recordings', session).catch(() => {});
+        } catch (err) {
+          recRamFallback.push({ seq, blob });
+          session.chunkCount = Math.max(session.chunkCount || 0, seq + 1);
+          session.bytes = (session.bytes || 0) + blob.size;
+          updateRecSizeUI(session);
+          toast('Một đoạn video chưa ghi được xuống máy, đang giữ tạm trong bộ nhớ. Đừng đóng app tới khi quay xong.', 10000);
+        }
+      });
+    };
+    recRecorder.onerror = (e) => {
+      toast('Quay video lỗi: ' + ((e && e.error && e.error.message) || 'lỗi không rõ') +
+        '. Phần đã quay vẫn giữ trong máy.', 10000);
+    };
+    recRecorder.onstop = async () => {
+      const wasCancelled = recCancelled;
+      try {
+        closeRecorderUI();
+        await recWriteChain.catch(() => {});
+        if (wasCancelled) {
+          await deleteRecordingSession(session.id);
+        } else {
+          const ok = await finishRecording(session, false);
+          if (ok === true) {
+            setCamSaved('✓ Đã lưu video vào nháp', 3500);
+          } else if (ok === 'empty') {
+            toast('Video vừa quay không có dữ liệu nên chưa lưu được.', 9000);
+          } else {
+            toast('Video đã quay được giữ trong máy nhưng chưa đưa vào nháp được. Mở lại app để khôi phục, đừng xoá app.', 10000);
+          }
+        }
+      } catch (err) {
+        toast('Chưa xử lý xong video vừa quay: ' + ((err && err.message) || err) +
+          '. Phần đã quay vẫn giữ trong máy, mở lại app để khôi phục.', 10000);
+      } finally {
+        recCancelled = false; recStopping = false; recStarting = false;
+        if (recSession && recSession.id === session.id) recSession = null;
+        recRecorder = null; recRamFallback = [];
+        updateFxMode();
+      }
+    };
+    recRecorder.start(1000);
+  } catch (err) {
+    recRecorder = null;
     if (recSession && recSession.id === session.id) recSession = null;
-    recRecorder = null; recRamFallback = [];
-  };
-  recRecorder.start(1000);
+    recRamFallback = [];
+    await deleteRecordingSession(session.id).catch(() => {});
+    closeRecorderUI();
+    toast('Chưa bắt đầu quay được: ' + ((err && err.message) || err), 10000);
+    return;
+  } finally {
+    recStarting = false;
+  }
   updateFxMode();
-  recStarting = false;
   recStart = Date.now();
-  $('recorder').classList.add('recording');
   $('camera').classList.add('recording');
   $('cam-cancel-rec').hidden = false;
   setCamSaved('');
@@ -3462,7 +3794,6 @@ async function toggleRecording() {
   recTimer = setInterval(() => {
     const sec = Math.floor((Date.now() - recStart) / 1000);
     const mmss = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
-    $('rec-time').textContent = mmss;
     $('cam-rec-time').textContent = mmss;
     updateRecSizeUI(session);
   }, 500);
@@ -3561,6 +3892,9 @@ function keepCameraSessionBriefly() {
   const v = $('cam-preview');
   if (v) v.srcObject = null;
   document.body.classList.remove('camera-open');
+  // Trả vùng đồng hồ về màu app ngay khi đóng giao diện camera; phiên
+  // stream vẫn giữ ngầm 90 giây để mở lại không xin quyền.
+  setCameraChrome(false);
   camKeepTimer = setTimeout(() => { camKeepTimer = null; stopCameraStream(); }, 90000);
   updateFxMode();
 }
@@ -3584,6 +3918,42 @@ function showCamError(msg) {
   $('cam-shutter').disabled = true;
   setCamSaved('');
 }
+function renderCamControls() {
+  try {
+    const caps = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : {};
+    const support = cameraControlSupport(caps);
+    const zoomBox = $('cam-zoom');
+    const settings = camTrack && camTrack.getSettings ? camTrack.getSettings() : {};
+    const currentZoom = typeof settings.zoom === 'number' ? settings.zoom : 1;
+    const activeZoom = support.zoomLevels.reduce((best, v) =>
+      Math.abs(v - currentZoom) < Math.abs(best - currentZoom) ? v : best,
+      support.zoomLevels[0] || 1);
+    zoomBox.innerHTML = support.zoomLevels.map(v =>
+      `<button type="button" data-zoom="${v}" class="${v === activeZoom ? 'active' : ''}" aria-pressed="${v === activeZoom}">${v === 1 ? '1×' : v === 0.5 ? '.5' : v}</button>`).join('');
+    zoomBox.hidden = !support.zoomLevels.length;
+    $('cam-flash').hidden = !support.torch;
+    const expBox = $('cam-exposure');
+    const expRange = $('cam-exposure-range');
+    if (expBox && expRange) {
+      // Thanh sáng/tối chỉ hiện cạnh điểm chạm lấy nét, không nằm sẵn che cảnh.
+      expBox.hidden = true;
+      if (support.exposure) {
+        expRange.min = support.exposureMin;
+        expRange.max = support.exposureMax;
+        expRange.step = support.exposureStep;
+        expRange.value = settings.exposureCompensation != null ? settings.exposureCompensation : 0;
+      }
+    }
+  } catch (_) {
+    $('cam-zoom').hidden = true; $('cam-zoom').innerHTML = ''; $('cam-flash').hidden = true;
+    const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
+  }
+  const flashBtn = $('cam-flash');
+  if (flashBtn && !flashBtn.hidden) {
+    flashBtn.classList.toggle('active', camFlashOn);
+    flashBtn.setAttribute('aria-pressed', camFlashOn ? 'true' : 'false');
+  }
+}
 async function startCamStream(mode) {
   document.body.classList.add('camera-open');
   setCameraChrome(true);
@@ -3593,6 +3963,7 @@ async function startCamStream(mode) {
     camTrack = camStream.getVideoTracks()[0] || null;
     lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
     $('cam-preview').srcObject = camStream;
+    renderCamControls();
     updateCamHeader();
     updateFxMode();
     return;
@@ -3641,35 +4012,7 @@ async function startCamStream(mode) {
     }
   }
   $('cam-preview').srcObject = camStream;
-  try {
-    const caps = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : {};
-    const support = cameraControlSupport(caps);
-    const zoomBox = $('cam-zoom');
-    const settings = camTrack && camTrack.getSettings ? camTrack.getSettings() : {};
-    const currentZoom = typeof settings.zoom === 'number' ? settings.zoom : 1;
-    const activeZoom = support.zoomLevels.reduce((best, v) =>
-      Math.abs(v - currentZoom) < Math.abs(best - currentZoom) ? v : best,
-      support.zoomLevels[0] || 1);
-    zoomBox.innerHTML = support.zoomLevels.map(v =>
-      `<button type="button" data-zoom="${v}" class="${v === activeZoom ? 'active' : ''}" aria-pressed="${v === activeZoom}">${v === 1 ? '1×' : v === 0.5 ? '.5' : v}</button>`).join('');
-    zoomBox.hidden = !support.zoomLevels.length;
-    $('cam-flash').hidden = !support.torch;
-    const expBox = $('cam-exposure');
-    const expRange = $('cam-exposure-range');
-    if (expBox && expRange) {
-      // Thanh sáng/tối chỉ hiện cạnh điểm chạm lấy nét, không nằm sẵn che cảnh.
-      expBox.hidden = true;
-      if (support.exposure) {
-        expRange.min = support.exposureMin;
-        expRange.max = support.exposureMax;
-        expRange.step = support.exposureStep;
-        expRange.value = settings.exposureCompensation != null ? settings.exposureCompensation : 0;
-      }
-    }
-  } catch (_) {
-    $('cam-zoom').hidden = true; $('cam-zoom').innerHTML = ''; $('cam-flash').hidden = true;
-    const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
-  }
+  renderCamControls();
   updateCamHeader();
   updateFxMode();
 }
@@ -3964,34 +4307,50 @@ function bindLongPressSwipe() {
   document.addEventListener('pointercancel', endSwipe, { passive: true });
 }
 async function deleteQueueWithUndo(id, sourceEl) {
-  if (isPendingDelete('queue', id)) return;
+  if (isQueueDeleting(id)) return;
+  deletingQueueIds.add(id);
   const items = await queueAllMerged().catch(() => []);
   const item = items.find(i => i.id === id);
-  if (!item) return;
+  if (!item) { deletingQueueIds.delete(id); return; }
   // Đang upload thật: chặn xoá tới khi xong/lỗi, tránh hỏng file đang
   // gửi dở hoặc tạo trùng trên Drive. Mục chờ/lỗi xoá bình thường.
   if (item.status === 'sending') {
+    deletingQueueIds.delete(id);
     toast('Mục này đang gửi.');
     return;
   }
+  const wasPaused = isQueuePaused(item);
   const els = [sourceEl ||
     document.querySelector(`#queue-list li[data-queue-id="${id}"]`)].filter(Boolean);
   const entry = {
     kind: 'queue', ids: [id], phase: 'leaving',
     commit: async () => {
       entry.phase = 'pending';
-      pausedQueueIds.delete(id);
       abortActiveUpload(id);
-      await queueDelete(id).catch(() => {});
-      renderQueue();
+      try {
+        await queueDelete(id);
+        pausedQueueIds.delete(id);
+      } catch (err) {
+        if (wasPaused) pausedQueueIds.add(id);
+        toast('Chưa xoá được mục chờ: ' + ((err && err.message) || err) +
+          '. Mục vẫn còn trong hàng chờ.', 9000);
+      } finally {
+        deletingQueueIds.delete(id);
+        renderQueue();
+      }
     },
     restore: async () => {
+      deletingQueueIds.delete(id);
       cancelDeleteLeaving(els);
       renderQueue();
-      
     }
   };
-  await deleteUndoManager.start(entry);
+  try {
+    await deleteUndoManager.start(entry);
+  } catch (err) {
+    deletingQueueIds.delete(id);
+    throw err;
+  }
   await animateDeleteLeaving(els);
   if (pendingDelete === entry) { entry.phase = 'pending'; renderQueue(); }
 }
@@ -4040,7 +4399,7 @@ function bindCamera() {
   bindSendConfirm();
   $('capture-btn').addEventListener('click', () => openCamera('photo'));
   $('cam-shutter').addEventListener('click', () => {
-    if (camMode === 'video') toggleRecording();
+    if (camMode === 'video') toggleRecording().catch(err => toast('Quay video lỗi: ' + ((err && err.message) || err), 9000));
     else capturePhoto();
   });
   document.querySelectorAll('#cam-mode button').forEach(btn => {
@@ -4243,7 +4602,7 @@ function bind() {
   // Kéo xuống làm mới danh mục (chỉ khi đang ở đầu trang, không quay/xem lớn).
   let ptrStartY = null, ptrDy = 0, ptrBusy = false;
   document.addEventListener('touchstart', (e) => {
-    ptrStartY = (window.scrollY <= 0 && $('recorder').hidden && $('lightbox').hidden)
+    ptrStartY = (window.scrollY <= 0 && $('camera').hidden && $('lightbox').hidden)
       ? e.touches[0].clientY : null;
     ptrDy = 0;
   }, { passive: true });
@@ -4342,11 +4701,16 @@ function bind() {
     cacheCatalog(); renderProjects();
     $('project-select').value = proj.code; renderCategories();
     syncSelectedDestination(false);
-    await queuePut({
-      id: uid(), kind: 'record', fileName: `bf-record-project-${uid()}.json`,
-      record: { type: 'project', project: proj },
-      status: 'waiting', error: '', createdAt: Date.now()
-    });
+    try {
+      await queuePut({
+        id: uid(), kind: 'record', fileName: `bf-record-project-${uid()}.json`,
+        record: { type: 'project', project: proj },
+        status: 'waiting', error: '', createdAt: Date.now()
+      });
+    } catch (err) {
+      toast('Dự án đã tạo trên máy nhưng chưa xếp hàng đồng bộ được: ' +
+        ((err && err.message) || err), 10000);
+    }
     $('project-form').hidden = true;
     renderQueue(); processQueue();
   });
@@ -4365,11 +4729,16 @@ function bind() {
       if (!state.categories[proj.code]) state.categories[proj.code] = [];
       state.categories[proj.code].push(cat);
       cacheCatalog();
-      await queuePut({
-        id: uid(), kind: 'record', fileName: `bf-record-category-${uid()}.json`,
-        record: { type: 'category', projectCode: proj.code, category: cat },
-        status: 'waiting', error: '', createdAt: Date.now()
-      });
+      try {
+        await queuePut({
+          id: uid(), kind: 'record', fileName: `bf-record-category-${uid()}.json`,
+          record: { type: 'category', projectCode: proj.code, category: cat },
+          status: 'waiting', error: '', createdAt: Date.now()
+        });
+      } catch (err) {
+        toast('Hạng mục đã tạo trên máy nhưng chưa xếp hàng đồng bộ được: ' +
+          ((err && err.message) || err), 10000);
+      }
     }
     renderCategories();
     $('category-select').value = cat.id;
@@ -4381,10 +4750,7 @@ function bind() {
   });
   $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),350); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
-  $('video-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('record-btn').addEventListener('click', openRecorder);
-  $('rec-cancel').addEventListener('click', cancelRecorder);
-  $('rec-toggle').addEventListener('click', toggleRecording);
   $('retry-btn').addEventListener('click', () => processQueue(true));
   $('toggle-history').addEventListener('click', () => { const l=$('sent-list'); l.hidden=!l.hidden; $('toggle-history').textContent=l.hidden?'Chi tiết lịch sử gửi ▸':'Chi tiết lịch sử gửi ▾'; });
   $('sent-list').addEventListener('click', (e) => {
@@ -4443,9 +4809,20 @@ function bind() {
       kind: 'staged', ids: items.map(it => it.id), phase: 'leaving',
       commit: async () => {
         finishRemoval();
+        const failed = [];
         for (const it of items) {
-          await deleteDraft(it.id).catch(() => {});
-          try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+          try {
+            await deleteDraft(it.id);
+            try { URL.revokeObjectURL(it.previewUrl); } catch (_) {}
+          } catch (_) { failed.push(it); }
+        }
+        if (failed.length) {
+          failed.forEach((it) => {
+            if (!state.staged.some(x => x.id === it.id)) state.staged.push(it);
+          });
+          renderStaged();
+          if (typeof renderCamStrip === 'function') renderCamStrip();
+          toast('Chưa xoá được ' + failed.length + ' nháp, các mục đó vẫn còn trong nháp.', 9000);
         }
       },
       restore: async () => {
@@ -4621,7 +4998,7 @@ if (typeof module !== 'undefined') module.exports = {
   lightboxVideoNeedsConfirm, lightboxMime,
   swipeDeleteDecision, cameraControlSupport, supportedZoomLevels, recSizeLevel, recUploadEstimate,
   shouldAnimateThumb, createDeleteUndoManager, DELETE_UNDO_MS,
-  lineIcon, mediaPlaceholder, trashIcon, formatDuration,
+  lineIcon, trashIcon, formatDuration, mergeCatalog, createSha256,
   AUDIO_MODES, AUDIO_MODE_KEY, normalizeAudioMode, readAudioMode,
   audioConstraintsForMode, audioBitrateForMode, recorderOptionsForMode,
   requestCamStream,
@@ -4631,7 +5008,7 @@ if (typeof module !== 'undefined') module.exports = {
   isHeavyWork, showBusy, updateBusy, hideBusy, withBusy, busyYield,
   buildflowReceipt, buildflowDisplayPath, normalizeBuildflowItems,
   buildflowFilterOptions, filterBuildflowItems, buildflowThumbUrl,
-  buildflowListUrl,
+  buildflowListUrl, thumbCacheSet, BF_THUMB_CACHE_MAX,
   applyDestinationToSelected,
   selectedDestinationLabel,
   stagedDestination, groupStagedForSend, sendConfirmSummary,

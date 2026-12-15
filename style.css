@@ -1261,3 +1261,8 @@ html[data-theme="dark"] #send-confirm-warning{background:rgba(127,29,29,.58);col
   color:#e2e8f0;font-size:14px;font-weight:800;line-height:1.55;text-align:center}
 #lightbox-media{display:grid;justify-items:center;gap:10px;width:100%}
 @media (max-width:340px){.history-thumb{height:82px}.history-thumb.small{width:62px}}
+
+/* v23: chỉ sửa dải mờ vùng đồng hồ — nền gốc html đặc theo sáng/tối,
+   khớp theme-color để safe-area trên cùng liền màu app. Thiết kế còn lại giữ nguyên. */
+html{background-color:#eef2f5;color-scheme:light}
+html[data-theme="dark"]{background-color:#0b1020;color-scheme:dark}

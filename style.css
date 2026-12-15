@@ -1260,6 +1260,20 @@ html[data-theme="dark"] #send-confirm-warning{background:rgba(127,29,29,.58);col
   background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);
   color:#e2e8f0;font-size:14px;font-weight:800;line-height:1.55;text-align:center}
 #lightbox-media{display:grid;justify-items:center;gap:10px;width:100%}
+/* v24: trình phát video trong app (thay khung Google preview lỗi 400) */
+.lightbox-video{width:min(100%,560px);max-height:72dvh;background:#000}
+.lightbox-player-status{width:min(92vw,420px);padding:20px 18px;border-radius:20px;
+  background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.22);
+  color:#e2e8f0;text-align:center;display:grid;gap:10px}
+.lightbox-player-title{font-size:15px;font-weight:850;line-height:1.5}
+.lightbox-player-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.18);overflow:hidden}
+.lightbox-player-bar span{display:block;height:100%;border-radius:99px;
+  background:linear-gradient(90deg,#f97316,#facc15);transition:width .25s ease}
+.lightbox-player-detail{font-size:13px;font-weight:800}
+.lightbox-player-note{font-size:12px;font-weight:700;color:#cbd5e1;line-height:1.5;text-align:center}
+.lightbox-retry{margin-top:12px;border:0;border-radius:99px;padding:11px 20px;
+  background:linear-gradient(120deg,#f97316,#f59e0b);color:#fff;
+  font:inherit;font-weight:850;cursor:pointer}
 @media (max-width:340px){.history-thumb{height:82px}.history-thumb.small{width:62px}}
 
 /* v23: chỉ sửa dải mờ vùng đồng hồ — nền gốc html đặc theo sáng/tối,

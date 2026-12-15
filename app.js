@@ -545,10 +545,33 @@ function historyDriveState(entry, matched, ctx) {
   if (c.loaded) return 'missing';
   return 'loading';
 }
-function drivePreviewUrl(fileId) {
+// v24: phát video trực tiếp trong app. Khung Google preview (iframe) trả
+// lỗi 400 trên iPhone nên bỏ hẳn; app tải dữ liệu file từ Drive bằng phiên
+// đăng nhập hiện tại (alt=media + token) rồi phát bằng thẻ video gốc.
+// Video rất lớn không tự tải: hỏi anh trước để tránh tốn mạng/bộ nhớ.
+const LIGHTBOX_VIDEO_AUTO_MAX = 200 * 1048576;
+function driveMediaUrl(fileId) {
   return fileId
-    ? 'https://drive.google.com/file/d/' + encodeURIComponent(fileId) + '/preview'
+    ? 'https://www.googleapis.com/drive/v3/files/' +
+      encodeURIComponent(fileId) + '?alt=media'
     : '';
+}
+function driveViewUrl(fileId) {
+  return fileId
+    ? 'https://drive.google.com/file/d/' + encodeURIComponent(fileId) + '/view'
+    : '';
+}
+function lightboxVideoNeedsConfirm(size) {
+  return Number(size) > LIGHTBOX_VIDEO_AUTO_MAX;
+}
+function lightboxMime(it, responseType) {
+  if (it && it.mimeType) return it.mimeType;
+  if (responseType && !/octet-stream/.test(responseType)) return responseType;
+  const name = String((it && it.name) || '').toLowerCase();
+  if (name.endsWith('.mov')) return 'video/quicktime';
+  if (name.endsWith('.webm')) return 'video/webm';
+  if (it && it.isVideo) return 'video/mp4';
+  return responseType || 'application/octet-stream';
 }
 
 /* ---------- Tab BuildFlow: xem lại ảnh đã upload (chỉ xem) ----------
@@ -1558,9 +1581,120 @@ let lightboxItemId = '';
 let lightboxDriveUrl = '';
 let lightboxRetry = false;
 let lightboxScrollY = 0;
+let lightboxLoadSeq = 0;
+let lightboxAbort = null;
+let lightboxObjectUrl = '';
+function stopLightboxMedia() {
+  lightboxLoadSeq++;
+  if (lightboxAbort) { try { lightboxAbort.abort(); } catch (_) {} lightboxAbort = null; }
+  const media = $('lightbox-media');
+  const vid = media && media.querySelector('video');
+  if (vid) { try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {} }
+  if (lightboxObjectUrl) {
+    try { URL.revokeObjectURL(lightboxObjectUrl); } catch (_) {}
+    lightboxObjectUrl = '';
+  }
+}
+// Tải file từ Drive theo từng khúc để hiện % thật; đóng hộp là huỷ tải và
+// giải phóng bộ nhớ. Chỉ chạy khi anh chạm mở mục, không tải ngầm ở lưới.
+async function loadLightboxDriveMedia(it, driveId) {
+  const media = $('lightbox-media');
+  if (!media) return;
+  const seq = ++lightboxLoadSeq;
+  const total = Number(it.size) || 0;
+  media.innerHTML =
+    `<div class="lightbox-player-status" role="status">` +
+    `<div class="lightbox-player-title">${it.isVideo ? 'Đang tải video để phát trong app…' : 'Đang tải ảnh thật từ Drive…'}</div>` +
+    `<div class="lightbox-player-bar"><span style="width:0%"></span></div>` +
+    `<div class="lightbox-player-detail">0%${total ? ' · 0 / ' + formatMB(total) : ''}</div>` +
+    `<div class="lightbox-player-note">Đóng hộp này là dừng tải. Nút Mở trên Drive ở dưới vẫn dùng được.</div></div>`;
+  const bar = media.querySelector('.lightbox-player-bar span');
+  const detail = media.querySelector('.lightbox-player-detail');
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  lightboxAbort = ctrl;
+  try {
+    const token = await ensureToken(false);
+    if (seq !== lightboxLoadSeq) return;
+    const res = await fetch(driveMediaUrl(driveId), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: ctrl ? ctrl.signal : undefined
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`; let j = null;
+      try { j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
+      if (isAuthFailure(res.status, j)) throw authError();
+      throw new Error('Drive chưa trả được file (' + msg + ').');
+    }
+    const len = Number(res.headers.get('content-length')) || total;
+    const chunks = []; let loaded = 0;
+    if (res.body && res.body.getReader) {
+      const reader = res.body.getReader();
+      for (;;) {
+        const part = await reader.read();
+        if (seq !== lightboxLoadSeq) { try { reader.cancel(); } catch (_) {} return; }
+        if (part.done) break;
+        chunks.push(part.value); loaded += part.value.length;
+        const pct = len ? Math.min(100, Math.round(loaded / len * 100)) : 0;
+        if (bar) bar.style.width = pct + '%';
+        if (detail) detail.textContent = (len ? pct + '% · ' : '') +
+          formatMB(loaded) + (len ? ' / ' + formatMB(len) : ' đã tải');
+      }
+    } else {
+      const buf = await res.arrayBuffer();
+      if (seq !== lightboxLoadSeq) return;
+      chunks.push(new Uint8Array(buf)); loaded = buf.byteLength;
+    }
+    const blob = new Blob(chunks,
+      { type: lightboxMime(it, res.headers.get('content-type')) });
+    if (seq !== lightboxLoadSeq) return;
+    lightboxObjectUrl = URL.createObjectURL(blob);
+    if (it.isVideo) {
+      media.innerHTML =
+        `<video class="lightbox-video" src="${lightboxObjectUrl}" controls playsinline preload="auto"></video>` +
+        `<div class="lightbox-player-note">Đã tải ${formatMB(loaded)} · chạm ▶ để phát, tua/tạm dừng/toàn màn hình bằng nút gốc iPhone.</div>`;
+      const vid = media.querySelector('video');
+      vid.addEventListener('error', () => {
+        if (seq === lightboxLoadSeq) showLightboxMediaError(it, driveId,
+          'iPhone chưa phát được định dạng video này trong app.');
+      });
+      const p = vid.play();
+      if (p && p.catch) p.catch(() => {});
+    } else {
+      media.innerHTML = `<img class="thumb-sharp" src="${lightboxObjectUrl}" alt="">`;
+    }
+  } catch (err) {
+    if (seq !== lightboxLoadSeq) return;
+    if (err && err.name === 'AbortError') return;
+    showLightboxMediaError(it, driveId,
+      'Chưa tải được ' + (it.isVideo ? 'video' : 'ảnh') + ' từ Drive: ' +
+      ((err && err.message) || err));
+  } finally {
+    if (lightboxAbort === ctrl) lightboxAbort = null;
+  }
+}
+function showLightboxMediaError(it, driveId, message) {
+  const media = $('lightbox-media');
+  if (!media) return;
+  media.innerHTML =
+    `<div class="lightbox-wait">${escapeHtmlPhone(message)}<br>` +
+    `<button type="button" class="lightbox-retry">Thử lại</button></div>`;
+  const btn = media.querySelector('.lightbox-retry');
+  if (btn) btn.addEventListener('click', () => loadLightboxDriveMedia(it, driveId));
+}
+function askLightboxVideoDownload(it, driveId) {
+  const media = $('lightbox-media');
+  if (!media) return;
+  media.innerHTML =
+    `<div class="lightbox-wait">Video này lớn (${formatMB(it.size)}). ` +
+    `Phát trong app cần tải về máy trước, có thể tốn mạng và bộ nhớ.<br>` +
+    `<button type="button" class="lightbox-retry">Tải để phát trong app</button></div>`;
+  const btn = media.querySelector('.lightbox-retry');
+  if (btn) btn.addEventListener('click', () => loadLightboxDriveMedia(it, driveId));
+}
 function openLightbox(it) {
   const box = $('lightbox'); const media = $('lightbox-media');
   if (!box || !media || !it) return;
+  stopLightboxMedia();
   lightboxItemId = it.id;
   lightboxScrollY = window.scrollY || 0;
   const driveId = it.driveId || '';
@@ -1569,9 +1703,10 @@ function openLightbox(it) {
       ? `<video src="${it.previewUrl}" controls playsinline preload="metadata"></video>`
       : `<img class="thumb-sharp" src="${it.previewUrl}" alt="">`;
   } else if (it.isVideo && driveId) {
-    // Video phát bằng trình xem Drive (stream, không tải toàn bộ file);
-    // nút Mở trên Drive ở dưới là đường dự phòng nếu iOS chặn khung này.
-    media.innerHTML = `<iframe class="lightbox-drive" src="${drivePreviewUrl(driveId)}" allow="autoplay; fullscreen" allowfullscreen title="${escapeHtmlPhone(it.name || 'Video')}"></iframe>`;
+    // v24: phát trực tiếp trong app bằng thẻ video gốc iPhone; video rất
+    // lớn thì hỏi trước, nút Mở trên Drive ở dưới là đường dự phòng.
+    if (lightboxVideoNeedsConfirm(it.size)) askLightboxVideoDownload(it, driveId);
+    else loadLightboxDriveMedia(it, driveId);
   } else if (it.thumbnailLink) {
     media.innerHTML = `<div class="lightbox-wait">Đang lấy ảnh thật từ Drive…</div>` +
       `<img class="thumb-sharp" alt="" hidden>`;
@@ -1583,7 +1718,7 @@ function openLightbox(it) {
         if (wait && ok) wait.hidden = true;
       });
   } else if (driveId) {
-    media.innerHTML = `<iframe class="lightbox-drive" src="${drivePreviewUrl(driveId)}" allow="autoplay; fullscreen" allowfullscreen title="${escapeHtmlPhone(it.name || 'Ảnh')}"></iframe>`;
+    loadLightboxDriveMedia(it, driveId);
   } else {
     media.innerHTML = `<div class="lightbox-wait">${escapeHtmlPhone(it.unavailableText ||
       'Chưa lấy được ảnh thật từ Drive cho mục này.')}</div>`;
@@ -1593,7 +1728,7 @@ function openLightbox(it) {
       .filter(Boolean).join(' · ')
     : [it.name, it.projectCode, it.categoryName].filter(Boolean).join(' · ');
   const selBtn = $('lightbox-select');
-  lightboxDriveUrl = it.webViewLink || '';
+  lightboxDriveUrl = it.webViewLink || driveViewUrl(driveId);
   lightboxRetry = Boolean(it.historyOnly && !driveId && !it.thumbnailLink);
   selBtn.hidden = !lightboxDriveUrl && !lightboxRetry &&
     Boolean(it.historyOnly || it.buildflowOnly);
@@ -1603,6 +1738,7 @@ function openLightbox(it) {
   box.hidden = false;
 }
 function closeLightbox() {
+  stopLightboxMedia();
   const box = $('lightbox');
   if (box) box.hidden = true;
   const media = $('lightbox-media');
@@ -3590,6 +3726,7 @@ function bind() {
       durationSec: it.durationSec, buildflowOnly: true,
       received: it.received, displayPath: it.displayPath,
       webViewLink: it.webViewLink, driveId: it.id,
+      size: it.size, mimeType: it.mimeType,
       thumbnailLink: it.thumbnailLink
     });
   });
@@ -3799,6 +3936,8 @@ function bind() {
           durationSec: (matched && matched.durationSec) || x.durationSec,
           historyOnly: true,
           driveId: matched ? matched.id : (x.driveFileId || ''),
+          size: (matched && matched.size) || x.size || 0,
+          mimeType: (matched && matched.mimeType) || x.mime || '',
           thumbnailLink: matched ? matched.thumbnailLink : '',
           webViewLink: matched ? matched.webViewLink : '',
           unavailableText: historyWaitLabel(st) +
@@ -3996,7 +4135,8 @@ if (typeof module !== 'undefined') module.exports = {
   progressPct, itemLoadedBytes, totalProgress, batchProgress, speedEta,
   formatMB, formatEta, recentCategories, shouldReduceFx,
   normalizeSearch, filterPickerItems, historyCategories, filterHistory,
-  matchHistoryDriveItem, historyDriveState, drivePreviewUrl,
+  matchHistoryDriveItem, historyDriveState, driveMediaUrl, driveViewUrl,
+  lightboxVideoNeedsConfirm, lightboxMime,
   swipeDeleteDecision, cameraControlSupport, supportedZoomLevels, recSizeLevel, recUploadEstimate,
   shouldAnimateThumb, createDeleteUndoManager, DELETE_UNDO_MS,
   icon3d, mediaPlaceholder, trashIcon, formatDuration,

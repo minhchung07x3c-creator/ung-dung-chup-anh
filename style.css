@@ -1442,3 +1442,62 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
   .busy-orb,#busy-dialog.indeterminate .busy-bar i{animation:none}
   .btn,.queue-pause,.queue-del,.video-quality-seg button{transition:none}
 }
+
+/* ===== v28: bỏ toast hướng dẫn, dải trên camera đen liền, icon nét trần =====
+   C1: nét màu mảnh trên nền sáng. C3: nét sáng phát sáng nhẹ trên nền tối.
+   Logo MC + icon màn hình chính + công tắc #447 giữ nguyên. */
+/* Camera: nền gốc đen hẳn để vùng đồng hồ liền cảnh, hết dải xám mờ */
+html.camera-chrome,html.camera-chrome body{background:#000!important}
+body.camera-open{background:#000!important}
+body.camera-open::before{display:none!important}
+#camera{background:#000}
+#cam-top{background:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+/* Toast thiết yếu trong camera hiện ở trên, không che nút chụp */
+body.camera-open #toast-stack{bottom:auto;top:calc(env(safe-area-inset-top) + 64px)}
+/* Icon nét trần: không ô nền, không bóng khối */
+.line-icon{display:inline-grid;place-items:center;flex:none;background:none!important;
+  border:0!important;box-shadow:none!important;border-radius:0}
+.line-icon svg{display:block;width:26px;height:26px}
+.icon-storage{color:#0284c7}.icon-tray{color:#ea580c}.icon-offline{color:#475569}
+.icon-search{color:#7c3aed}.icon-history{color:#059669}.icon-check{color:#16a34a}
+.icon-photo{color:#7c3aed}.icon-video{color:#db2777}.icon-gallery{color:#2563eb}
+.icon-send{color:#ea580c}.icon-pause{color:#c2410c}.icon-play{color:#16a34a}
+.icon-camera{color:#ea580c}.icon-queue{color:#0284c7}.icon-bridge{color:#7c3aed}
+.icon-audio{color:#db2777}.icon-quality{color:#0284c7}.icon-alert{color:#ea580c}
+/* C3 nền tối: nét sáng + phát sáng nhẹ */
+html[data-theme="dark"] .icon-storage,html[data-theme="dark"] .icon-queue,
+html[data-theme="dark"] .icon-quality{color:#7dd3fc}
+html[data-theme="dark"] .icon-tray,html[data-theme="dark"] .icon-send,
+html[data-theme="dark"] .icon-camera,html[data-theme="dark"] .icon-alert{color:#fdba74}
+html[data-theme="dark"] .icon-offline{color:#cbd5e1}
+html[data-theme="dark"] .icon-search,html[data-theme="dark"] .icon-photo,
+html[data-theme="dark"] .icon-bridge{color:#d8b4fe}
+html[data-theme="dark"] .icon-history,html[data-theme="dark"] .icon-check,
+html[data-theme="dark"] .icon-play{color:#86efac}
+html[data-theme="dark"] .icon-video,html[data-theme="dark"] .icon-audio{color:#f9a8d4}
+html[data-theme="dark"] .icon-gallery{color:#93c5fd}
+html[data-theme="dark"] .icon-pause{color:#fdba74}
+html[data-theme="dark"] .line-icon svg{filter:drop-shadow(0 0 5px currentColor)}
+/* Kích thước theo bề mặt */
+.btn.gallery .line-icon svg{width:36px;height:36px}
+.draft-check{width:auto;height:auto}
+.draft-check svg{width:24px;height:24px}
+.storage-label .line-icon svg{width:24px;height:24px}
+.empty-icon .line-icon svg{width:54px;height:54px}
+.offline-state .line-icon svg{width:30px;height:30px}
+.pill-tab{display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.tab-icon svg{width:16px;height:16px}
+.audio-mode-label{display:flex;align-items:center;gap:6px}
+.audio-mode-label .line-icon svg{width:17px;height:17px}
+.queue-pause .line-icon svg{width:17px;height:17px}
+.staged .vid-chip .line-icon{color:#fff}
+.staged .vid-chip .line-icon svg{width:12px;height:12px}
+.send-confirm-icon{width:auto;height:auto}
+.send-confirm-icon svg{width:34px;height:34px}
+.lightbox-placeholder .line-icon svg{width:110px;height:110px}
+/* Thẻ ảnh/video chờ thumbnail: nét trần trên kính mờ, bỏ phong cảnh 3D */
+.media-card{display:grid;place-items:center;background:var(--item-bg,rgba(255,255,255,.5));
+  box-shadow:none;border:1px solid var(--item-border,rgba(100,116,139,.18))}
+.media-card .line-icon svg{width:44%;height:auto;max-width:54px}
+.media-duration{color:var(--text,#172033);background:rgba(255,255,255,.72)}
+html[data-theme="dark"] .media-duration{color:#fff;background:rgba(0,0,0,.55)}

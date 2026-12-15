@@ -77,34 +77,44 @@ function toast(msg, keepMs, action) {
   stack.appendChild(el);
   timer = setTimeout(dismiss, keepMs || 6000);
 }
-// ---------- Icon 3D đồng bộ (thay emoji trang trí) ----------
-function icon3d(kind) {
+// ---------- Icon nét trần (v28): C1 nét màu nền sáng, C3 nét sáng nền tối ----------
+// Không ô nền, không khối 3D; màu + phát sáng do CSS theo theme quyết định.
+function lineIcon(kind) {
   const paths = {
-    tray: '<svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 18h32l-3 20H11L8 18Z"/><path d="M16 18l4-8h8l4 8"/><path d="M19 28h10"/></svg>',
-    offline: '<svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round"><path d="M10 20a18 18 0 0 1 24-7"/><path d="M38 28a18 18 0 0 1-24 7"/><path d="M9 9l30 30" stroke="#f87171"/><circle cx="24" cy="34" r="2.6" fill="#fff" stroke="none"/></svg>',
-    search: '<svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round"><circle cx="21" cy="21" r="11"/><path d="M30 30l10 10"/></svg>',
-    history: '<svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a16 16 0 1 1-2 10"/><path d="M8 8v8h8"/><path d="M24 17v8l6 4"/></svg>'
+    tray: '<path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 16V4m0 0-4 4m4-4 4 4"/>',
+    offline: '<path d="M5 12.5a10 10 0 0 1 14 0M8 16a5.5 5.5 0 0 1 8 0"/><circle cx="12" cy="19" r="1" fill="currentColor" stroke="none"/><path d="M4 4l16 16"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 5 5"/>',
+    history: '<path d="M4.5 9a8.5 8.5 0 1 1-1 6"/><path d="M4 4v5h5M12 8v4.5l3 2"/>',
+    storage: '<ellipse cx="12" cy="5.5" rx="7" ry="2.8"/><path d="M5 5.5v13c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8v-13M5 12c0 1.6 3.1 2.8 7 2.8s7-1.2 7-2.8"/>',
+    check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.4 2.5 2.5 5-5.4"/>',
+    photo: '<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><circle cx="9" cy="10" r="1.7"/><path d="m4.5 17 4.5-4.5 3 3 3-3 4.5 4.5"/>',
+    video: '<rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/>',
+    gallery: '<rect x="7" y="7" width="13" height="13" rx="2.5"/><path d="M4 16V6.5A2.5 2.5 0 0 1 6.5 4H16"/><circle cx="11.5" cy="11.5" r="1.5"/><path d="m8 18 3.5-3.5 2.5 2.5 2-2 3 3"/>',
+    send: '<path d="M21 3 10.5 13.5M21 3l-6.8 18-3.7-7.5L3 9.8 21 3Z"/>',
+    pause: '<path d="M8 5v14M16 5v14"/>',
+    play: '<path d="M8 5.5v13l11-6.5z"/>',
+    camera: '<path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/>',
+    queue: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>',
+    bridge: '<path d="M3 18h18M5 18v-4M19 18v-4M5 14c4.5-5 9.5-5 14 0M9 11.2V18M12 10.2V18M15 11.2V18"/>',
+    audio: '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
+    quality: '<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 6v12M17 6v12M3 10h4M3 14h4M17 10h4M17 14h4"/>',
+    alert: '<path d="M12 4 2.8 20h18.4L12 4ZM12 10v4.5"/><circle cx="12" cy="17.2" r=".9" fill="currentColor" stroke="none"/>'
   };
-  return `<span class="icon3d icon-${kind}" aria-hidden="true">${paths[kind] || paths.tray}</span>`;
+  return `<span class="line-icon icon-${kind}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">${paths[kind] || paths.tray}</svg></span>`;
 }
-function galleryStackHtml() {
-  return '<span class="gallery-stack" aria-hidden="true"><span class="gs-back"></span>' +
-    '<span class="gs-front"><span class="gs-sun"></span><span class="gs-mountain"></span>' +
-    '<span class="gs-play"></span></span></span>';
-}
+function galleryStackHtml() { return lineIcon('gallery'); }
 function formatDuration(sec) {
   const n = Math.round(Number(sec) || 0);
   if (!n) return '';
   return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
 }
-// Thẻ ảnh/video khi không có thumbnail thật: phong cảnh gradient /
-// nút phát đỏ, không bịa ảnh thu nhỏ.
+// Thẻ ảnh/video khi không có thumbnail thật: icon nét trần, không bịa ảnh.
 function mediaPlaceholder(isVideo, durationSec) {
   if (isVideo) {
     const d = formatDuration(durationSec);
-    return `<span class="media-card media-video" aria-hidden="true"><span class="media-play"></span>${d ? `<span class="media-duration">${d}</span>` : ''}</span>`;
+    return `<span class="media-card media-video" aria-hidden="true">${lineIcon('video')}${d ? `<span class="media-duration">${d}</span>` : ''}</span>`;
   }
-  return '<span class="media-card media-photo" aria-hidden="true"><span class="media-sun"></span><span class="media-mountain"></span></span>';
+  return `<span class="media-card media-photo" aria-hidden="true">${lineIcon('photo')}</span>`;
 }
 // Nút thùng rác nắp bật mở, phỏng Lucian UX/UI Prompt #470
 // MIT License (c) 2026 Seokwoooo - https://lucianlabs.dev/uxui-prompt/#470
@@ -1139,7 +1149,6 @@ async function refreshCatalog(showMsg) {
     }
     cacheCatalog();
     renderProjects();
-    if (showMsg) toast('Đã cập nhật danh sách dự án/hạng mục.');
   } catch (err) {
     if (showMsg) toast(err.message);
   }
@@ -1520,7 +1529,6 @@ async function toggleQueuePause(id) {
     pausedQueueIds.delete(id);
     item.status = 'waiting'; item.error = ''; item.nextRetryAt = 0;
     await persistUploadState(item).catch(() => {});
-    toast('Đang gửi tiếp từ chỗ Drive đã nhận.');
     renderQueue();
     if (state.processing) state.queueRerun = true;
     else processQueue(false);
@@ -1531,9 +1539,6 @@ async function toggleQueuePause(id) {
   await persistUploadState(item).catch(() => {});
   abortActiveUpload(id);
   const pct = item.kind === 'photo' ? progressPct(itemLoadedBytes(item, state.progress), item.size || 0) : 0;
-  toast(item.kind === 'photo' && item.size > RESUMABLE_THRESHOLD
-    ? `Đã tạm dừng ở ${pct}%. Chạm ▶ để gửi tiếp đúng chỗ này.`
-    : `Đã tạm dừng ở ${pct}%. File nhỏ gửi lại từ đầu khi chạm ▶, app vẫn chống trùng.`);
   renderQueue();
 }
 async function processQueue(force) {
@@ -1545,7 +1550,7 @@ async function processQueue(force) {
   if (!items.length) { scheduleRetryTimer(all); renderQueue(); return; }
   if (!state.token || state.tokenExp <= Date.now() + 60000) {
     state.sendState = 'auth';
-    toast('Phiên Google đã hết hạn. Chạm Đăng nhập lại rồi bấm Gửi lại.');
+    toast('Phiên Google đã hết hạn.');
     renderAuth(); renderQueue(); return;
   }
   state.processing = true;
@@ -1585,7 +1590,7 @@ async function processQueue(force) {
       if (isPendingDelete('queue', item.id) || isQueuePaused(item)) continue;
       if (!navigator.onLine) {
         state.sendState = 'offline';
-        toast('Mất mạng. File vẫn nằm trong hàng chờ, có mạng app tự gửi tiếp.'); break;
+        toast('Mất mạng.'); break;
       }
       try {
         item.status = 'sending'; item.error = '';
@@ -1804,7 +1809,6 @@ async function deleteStagedWithUndo(it, sourceEl) {
       }
       renderStaged();
       if (typeof renderCamStrip === 'function') renderCamStrip();
-      toast('Đã khôi phục nháp.');
     }
   };
   await deleteUndoManager.start(entry);
@@ -2231,9 +2235,9 @@ function renderSent() {
   const filtered = filterHistory(log.slice(0, 100), state.historyFilter);
   if (!log.length) {
     $('sent-list').innerHTML = `<div class="empty-state glass-empty">
-      <div class="empty-icon" aria-hidden="true">${icon3d('history')}</div>
+      <div class="empty-icon" aria-hidden="true">${lineIcon('history')}</div>
       <b>Chưa có lịch sử gửi</b>
-      <span>Chụp ảnh/video rồi bấm Gửi, mục đã lên Drive sẽ hiện ở đây.</span>
+      <span>Chưa có mục nào đã gửi.</span>
       <button class="btn main" type="button" data-empty-capture>Chụp ảnh</button></div>`;
     return;
   }
@@ -2242,9 +2246,9 @@ function renderSent() {
   ensureHistoryDrive(false);
   if (!filtered.length) {
     $('sent-list').innerHTML = `<div class="empty-state glass-empty">
-      <div class="empty-icon" aria-hidden="true">${icon3d('search')}</div>
+      <div class="empty-icon" aria-hidden="true">${lineIcon('search')}</div>
       <b>Không có mục thuộc hạng mục này</b>
-      <span>Chạm “Tất cả” để xem toàn bộ lịch sử.</span></div>`;
+      <span>Không có mục nào khớp bộ lọc.</span></div>`;
     return;
   }
   const statusHtml = historyStatusHtml(filtered);
@@ -2303,7 +2307,7 @@ function renderSent() {
 const bfThumbCache = new Map();
 function bfEmptyHtml(kind, title, text) {
   return `<div class="empty-state glass-empty">
-    <div class="empty-icon" aria-hidden="true">${icon3d(kind)}</div>
+    <div class="empty-icon" aria-hidden="true">${lineIcon(kind)}</div>
     <b>${escapeHtmlPhone(title)}</b><span>${escapeHtmlPhone(text)}</span></div>`;
 }
 function renderBuildflow() {
@@ -2461,7 +2465,6 @@ async function loadBuildflow(showMsg) {
     state.historyError = '';
     state.historyStale = false;
     if (state.tab === 'history') renderSent();
-    if (showMsg) toast('Đã cập nhật danh sách BuildFlow từ Drive.');
   } catch (err) {
     state.bfError = err && err.code === 'auth' ? 'auth'
       : (!navigator.onLine ? 'offline' : (err.message || 'Lỗi không rõ.'));
@@ -2617,13 +2620,13 @@ async function renderQueueNow() {
       : '';
     const barCls = it.status === 'error' ? 'progress error' : 'progress';
     const paused = isQueuePaused(it);
-    return `<li data-queue-id="${it.id}" class="swipe-row${paused ? ' is-paused' : ''}${isPendingDelete('queue', it.id) ? ' delete-leaving' : '' }"><div class="q-top"><span class="q-label">${escapeHtmlPhone(label)}${it.error && !paused ? `<br><small>${escapeHtmlPhone(it.error)}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''} q-pct">${escapeHtmlPhone(st)}</span><span class="q-actions"><button type="button" class="queue-pause${paused ? ' is-paused' : ''}" data-id="${it.id}" aria-label="${paused ? 'Gửi tiếp mục này' : 'Tạm dừng gửi mục này'}" aria-pressed="${paused}">${paused ? '▶' : 'Ⅱ'}</button><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">${trashIcon()}</button></span></div><div class="${barCls}"><i style="width:${it.kind === 'photo' ? pct : 0}%"></i></div>${mb ? `<div class="q-meta">${mb}${paused ? ' · chạm ▶ để gửi tiếp' : ''}</div>` : ''}</li>`;
+    return `<li data-queue-id="${it.id}" class="swipe-row${paused ? ' is-paused' : ''}${isPendingDelete('queue', it.id) ? ' delete-leaving' : '' }"><div class="q-top"><span class="q-label">${escapeHtmlPhone(label)}${it.error && !paused ? `<br><small>${escapeHtmlPhone(it.error)}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''} q-pct">${escapeHtmlPhone(st)}</span><span class="q-actions"><button type="button" class="queue-pause${paused ? ' is-paused' : ''}" data-id="${it.id}" aria-label="${paused ? 'Gửi tiếp mục này' : 'Tạm dừng gửi mục này'}" aria-pressed="${paused}">${lineIcon(paused ? 'play' : 'pause')}</button><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">${trashIcon()}</button></span></div><div class="${barCls}"><i style="width:${it.kind === 'photo' ? pct : 0}%"></i></div>${mb ? `<div class="q-meta">${mb}${paused ? '' : ''}</div>` : ''}</li>`;
   }).join('');
   const empty = $('queue-empty');
   if (empty) {
     empty.hidden = Boolean(items.length || state.doneRows.length);
     if (!empty.hidden) {
-      $('queue-empty-icon').innerHTML = icon3d(navigator.onLine ? 'tray' : 'offline');
+      $('queue-empty-icon').innerHTML = lineIcon(navigator.onLine ? 'tray' : 'offline');
       $('queue-empty-title').textContent = navigator.onLine ? 'Hàng chờ trống' : 'Đang mất mạng, hàng chờ trống';
       $('queue-empty-text').textContent = navigator.onLine
         ? 'Chụp xong bấm Gửi, tiến độ % sẽ chạy ở đây.'
@@ -2728,7 +2731,7 @@ function renderStaged() {
     .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
     <div class="staged ${it.selected ? 'selected' : 'unselected'}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}" role="button" tabindex="0" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại trong nháp. Chạm để chọn'}">
-      ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip"><span class="vid-play" aria-hidden="true"></span>${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="" loading="lazy" decoding="async">`}
+      ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip">${lineIcon('play')}${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="" loading="lazy" decoding="async">`}
       <button type="button" class="pick" data-id="${it.id}" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại. Chạm để chọn'}">${it.selected ? '✓' : ''}</button>
       <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || (defCat ? defCat.name : '')].filter(Boolean).join(' · '))}</span>
     </div>`).join('');
@@ -2801,7 +2804,6 @@ async function addPhotos(files, opts) {
     if (added % 3 === 0) await busyYield();
   }
   if (added && !draftFailures && !o.quiet) {
-    toast(`Đã lưu nháp ${state.staged.length} mục trong máy. Mục đã chọn sẽ gửi, mục chưa chọn giữ lại trong nháp.`);
   }
   renderStaged();
   updateStorageWarning(0);
@@ -2825,7 +2827,6 @@ async function restoreDrafts() {
       }));
     }
     if (state.staged.length) {
-      toast(`Đã khôi phục ${state.staged.length} mục nháp chưa gửi từ lần mở app trước.`, 8000);
     }
   } catch (err) {
     toast('Không đọc được nháp đã lưu trong máy: ' + ((err && err.message) || err), 10000);
@@ -2989,7 +2990,7 @@ function renderSendConfirm(groups) {
 function openSendConfirm() {
   const chosen = state.staged.filter(it => it.selected);
   if (!chosen.length) {
-    toast('Chưa chọn ảnh nào để gửi. Chạm vào ô ảnh để chọn, mục chưa chọn sẽ giữ lại trong nháp.', 8000);
+    toast('Chưa chọn mục nào để gửi.');
     return;
   }
   const pendingIds = chosen.filter(it => isPendingDelete('staged', it.id))
@@ -3122,8 +3123,7 @@ async function executeSendStaged(groups, busyShown) {
     }
     renderStaged();
     const kept = summary.invalidCount + failed;
-    if (added) toast(`Đã xếp hàng ${added} mục. Đang gửi…${kept ? ` Còn ${kept} mục giữ lại trong nháp.` : ''}`);
-    else if (kept) toast('Chưa gửi được mục nào, các mục vẫn giữ nguyên trong nháp.');
+    if (!added && kept) toast('Chưa gửi được mục nào.');
     renderQueue();
     if (added) { setTab('queue'); processQueue(false); }
   } finally {
@@ -3327,7 +3327,7 @@ async function recoverRecordings() {
       if (recSession && session.id === recSession.id) continue;
       const ok = await finishRecording(session, true);
       if (ok) {
-        toast('Đã khôi phục một video quay dở vào khu sắp gửi. Anh xem lại rồi bấm Gửi; nếu video không phát được trên máy này, file vẫn được giữ để gửi lên Drive.', 10000);
+        toast('Đã khôi phục một video quay dở vào nháp.', 8000);
       }
     }
   } catch (err) {
@@ -3383,7 +3383,7 @@ async function toggleRecording() {
     return;
   }
   if (recStopping || recStarting) return;
-  if (!camStream) { toast('Camera chưa sẵn sàng, đợi một nhịp rồi quay lại.'); return; }
+  if (!camStream) { toast('Camera chưa sẵn sàng.'); return; }
   recStream = camStream;
   recStarting = true;
   const mime = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
@@ -3437,12 +3437,10 @@ async function toggleRecording() {
     await recWriteChain.catch(() => {});
     if (wasCancelled) {
       await deleteRecordingSession(session.id);
-      toast('Đã huỷ đoạn quay.');
     } else {
       const ok = await finishRecording(session, false);
       if (ok) {
         setCamSaved('✓ Đã lưu video vào nháp', 3500);
-        toast('Đã dừng & lưu video vào nháp. Bấm Xong để về màn hình chính rồi Gửi.');
       } else {
         toast('Video đã quay được giữ trong máy nhưng chưa đưa vào nháp được. Mở lại app để khôi phục, đừng xoá app.', 10000);
       }
@@ -3533,6 +3531,13 @@ function camKeyFor(mode) {
 function camStreamAlive() {
   return Boolean(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'));
 }
+function setCameraChrome(on) {
+  // v28: mở camera thì nền gốc + theme-color đen hẳn để vùng đồng hồ
+  // liền với cảnh quay, hết dải xám mờ; đóng camera trả lại màu app.
+  document.documentElement.classList.toggle('camera-chrome', Boolean(on));
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = on ? '#000000' : (currentTheme() === 'dark' ? '#0b1020' : '#eef2f5');
+}
 function stopCameraStream() {
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); }
@@ -3545,6 +3550,7 @@ function stopCameraStream() {
   const v = $('cam-preview');
   if (v) v.srcObject = null;
   document.body.classList.remove('camera-open');
+  setCameraChrome(false);
   updateFxMode();
 }
 function keepCameraSessionBriefly() {
@@ -3563,7 +3569,7 @@ function isRecordingNow() {
 }
 function closeCamera(keepSession) {
   if (isRecordingNow() || recStopping) {
-    toast('Đang quay video. Bấm nút vuông Dừng & lưu trước, hoặc Huỷ quay nếu bỏ đoạn này.');
+    toast('Đang quay video.');
     return;
   }
   if (keepSession === false) stopCameraStream();
@@ -3571,7 +3577,6 @@ function closeCamera(keepSession) {
   $('camera').hidden = true;
   const n = camSessionItems().length;
   renderStaged();
-  if (n) toast(`Đã chụp ${n} ảnh, nháp đã lưu trong máy. Kiểm tra rồi bấm Gửi ${state.staged.length} mục.`);
 }
 function showCamError(msg) {
   $('cam-error-text').textContent = msg;
@@ -3581,6 +3586,7 @@ function showCamError(msg) {
 }
 async function startCamStream(mode) {
   document.body.classList.add('camera-open');
+  setCameraChrome(true);
   const wantedKey = camKeyFor(mode);
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStreamAlive() && camStreamKey === wantedKey) {
@@ -3593,6 +3599,7 @@ async function startCamStream(mode) {
   }
   stopCameraStream();
   document.body.classList.add('camera-open');
+  setCameraChrome(true);
   if (mode === 'video') {
     let lastErr = null;
     for (const q of qualityFallbackOrder(videoQuality)) {
@@ -3684,7 +3691,7 @@ async function switchCamMode(mode) {
   const next = mode === 'video' ? 'video' : 'photo';
   if (next === camMode) return;
   if (isRecordingNow() || recStopping) {
-    toast('Đang quay video, chưa chuyển chế độ được. Bấm Dừng & lưu trước đã anh.');
+    toast('Đang quay video.');
     setCamModeUI(camMode);
     return;
   }
@@ -3715,6 +3722,7 @@ async function openCamera(mode) {
   setCamSaved('Đang mở camera…');
   renderCamStrip();
   document.body.classList.add('camera-open');
+  setCameraChrome(true);
   updateFxMode();
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     showCamError('Trình duyệt này không mở được camera trong app. Anh chụp bằng Camera iPhone gốc hoặc chọn từ thư viện nhé.');
@@ -3739,7 +3747,7 @@ async function capturePhoto() {
   if (camBusy || !camStream) return;
   const video = $('cam-preview');
   if (!video.videoWidth || !video.videoHeight) {
-    toast('Camera chưa sẵn sàng, đợi một nhịp rồi chụp lại.');
+    toast('Camera chưa sẵn sàng.');
     return;
   }
   camBusy = true;
@@ -3815,7 +3823,7 @@ function openPicker(kind) {
     // Sheet lỗi thì mở lại ô chọn gốc làm đường dự phòng.
     const sel = $(pickerKind === 'project' ? 'project-select' : 'category-select');
     if (sel) { sel.hidden = false; sel.focus(); }
-    toast('Chưa mở được tấm chọn, anh chọn ở ô gốc nhé.');
+    toast('Chưa mở được tấm chọn.');
   }
 }
 function closePicker() {
@@ -3963,7 +3971,7 @@ async function deleteQueueWithUndo(id, sourceEl) {
   // Đang upload thật: chặn xoá tới khi xong/lỗi, tránh hỏng file đang
   // gửi dở hoặc tạo trùng trên Drive. Mục chờ/lỗi xoá bình thường.
   if (item.status === 'sending') {
-    toast('Mục này đang gửi, đợi gửi xong hoặc lỗi rồi hãy xoá.');
+    toast('Mục này đang gửi.');
     return;
   }
   const els = [sourceEl ||
@@ -3980,7 +3988,7 @@ async function deleteQueueWithUndo(id, sourceEl) {
     restore: async () => {
       cancelDeleteLeaving(els);
       renderQueue();
-      toast('Đã khôi phục mục vào hàng chờ.');
+      
     }
   };
   await deleteUndoManager.start(entry);
@@ -4043,7 +4051,7 @@ function bindCamera() {
   $('cam-done').addEventListener('click', closeCamera);
   $('cam-native').addEventListener('click', () => {
     if (isRecordingNow() || recStopping) {
-      toast('Đang quay video. Bấm nút vuông Dừng & lưu trước đã anh.');
+      toast('Đang quay video.');
       return;
     }
     closeCamera(false); $('camera-input').click();
@@ -4282,7 +4290,6 @@ function bind() {
     state.config.clientId = value;
     saveConfig(state.config);
     renderAuth();
-    toast('Đã lưu Web Client ID. Giờ chạm Đăng nhập.');
   });
   $('login-btn').addEventListener('click', async () => {
     try {
@@ -4293,7 +4300,6 @@ function bind() {
         state.email = j.email || ''; saveToken();
       } catch (_) {}
       renderAuth();
-      toast('Đã đăng nhập Google.');
       if (state.historyError === 'auth') state.historyError = '';
       if (state.tab === 'history') renderSent();
       await refreshCatalog(false);
@@ -4342,7 +4348,6 @@ function bind() {
       status: 'waiting', error: '', createdAt: Date.now()
     });
     $('project-form').hidden = true;
-    toast(`Đã tạo dự án ${proj.code}, sẽ đồng bộ về laptop.`);
     renderQueue(); processQueue();
   });
   $('toggle-category').addEventListener('click', () => {
@@ -4372,7 +4377,6 @@ function bind() {
     syncSelectedDestination(false);
     $('new-category').value = '';
     $('category-form').hidden = true;
-    toast(`Hạng mục: ${cat.name}`);
     renderQueue(); processQueue();
   });
   $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),350); });
@@ -4453,7 +4457,6 @@ function bind() {
         });
         renderStaged();
         if (typeof renderCamStrip === 'function') renderCamStrip();
-        toast('Đã khôi phục nháp.');
       }
     };
     await deleteUndoManager.start(entry);
@@ -4542,7 +4545,7 @@ function applyTheme(theme, save) {
       : 'Đang giao diện sáng, chạm để chuyển tối');
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = t === 'dark' ? '#0b1020' : '#eef2f5';
+  if (meta) meta.content = document.documentElement.classList.contains('camera-chrome') ? '#000000' : (t === 'dark' ? '#0b1020' : '#eef2f5');
   if (save) {
     try { localStorage.setItem('bfph-theme', t); } catch (_) {}
   }
@@ -4618,7 +4621,7 @@ if (typeof module !== 'undefined') module.exports = {
   lightboxVideoNeedsConfirm, lightboxMime,
   swipeDeleteDecision, cameraControlSupport, supportedZoomLevels, recSizeLevel, recUploadEstimate,
   shouldAnimateThumb, createDeleteUndoManager, DELETE_UNDO_MS,
-  icon3d, mediaPlaceholder, trashIcon, formatDuration,
+  lineIcon, mediaPlaceholder, trashIcon, formatDuration,
   AUDIO_MODES, AUDIO_MODE_KEY, normalizeAudioMode, readAudioMode,
   audioConstraintsForMode, audioBitrateForMode, recorderOptionsForMode,
   requestCamStream,

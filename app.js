@@ -1972,6 +1972,38 @@ function escapeHtmlPhone(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, c =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+function applyDestinationToSelected(items, proj, cat, note) {
+  const changed = [];
+  for (const it of items || []) {
+    if (!it || !it.selected) continue;
+    const next = {
+      projectCode: proj ? proj.code : '',
+      projectName: proj ? proj.name : '',
+      categoryId: cat ? cat.id : '',
+      categoryName: cat ? cat.name : ''
+    };
+    if (note != null) next.note = note;
+    if (Object.keys(next).some(k => (it[k] || '') !== next[k])) {
+      Object.assign(it, next);
+      changed.push(it);
+    }
+  }
+  return changed;
+}
+async function syncSelectedDestination(includeNote) {
+  const proj = selectedProject();
+  const cat = categoriesOf(proj ? proj.code : '')
+    .find(c => c.id === $('category-select').value) || null;
+  const changed = applyDestinationToSelected(
+    state.staged, proj, cat, includeNote ? $('note').value.trim() : null);
+  if (!changed.length) { renderStaged(); return changed; }
+  renderStaged();
+  const results = await Promise.allSettled(changed.map(it => persistDraftMeta(it)));
+  if (results.some(r => r.status === 'rejected')) {
+    toast('Đã đổi nơi gửi trên màn hình nhưng chưa lưu bền được vào nháp. Đừng đóng app vội.', 8000);
+  }
+  return changed;
+}
 function renderStaged() {
   const box = $('staging');
   const n = state.staged.length;
@@ -1994,7 +2026,6 @@ function renderStaged() {
     <div class="staged ${it.selected ? 'selected' : 'unselected'}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}" role="button" tabindex="0" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại trong nháp. Chạm để chọn'}">
       ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip"><span class="vid-play" aria-hidden="true"></span>${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="">`}
       <button type="button" class="pick" data-id="${it.id}" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại. Chạm để chọn'}">${it.selected ? '✓' : ''}</button>
-      <span class="select-state">${it.selected ? 'Đã chọn · sẽ gửi' : 'Chưa chọn · giữ lại'}</span>
       <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || (defCat ? defCat.name : '')].filter(Boolean).join(' · '))}</span>
     </div>`).join('');
 }
@@ -2993,6 +3024,7 @@ function choosePickerValue(value) {
     recordRecentCategory(proj ? proj.code : '', value);
     renderCategories();
   }
+  syncSelectedDestination(false);
   closePicker();
 }
 function bindPickerSheet() {
@@ -3366,6 +3398,7 @@ function bind() {
     const proj = selectedProject();
     recordRecentCategory(proj ? proj.code : '', chip.dataset.id);
     renderCategories();
+    syncSelectedDestination(false);
   });
   $('lightbox-close').addEventListener('click', closeLightbox);
   $('lightbox').addEventListener('click', (e) => {
@@ -3442,12 +3475,22 @@ function bind() {
       processQueue();
     } catch (err) { toast(err.message); }
   });
-  $('project-select').addEventListener('change', renderCategories);
+  $('project-select').addEventListener('change', () => {
+    renderCategories();
+    syncSelectedDestination(false);
+  });
   $('category-select').addEventListener('change', () => {
     const proj = selectedProject();
     recordRecentCategory(proj ? proj.code : '', $('category-select').value);
     renderCategories();
+    syncSelectedDestination(false);
   });
+  let noteSyncTimer = 0;
+  $('note').addEventListener('input', () => {
+    clearTimeout(noteSyncTimer);
+    noteSyncTimer = setTimeout(() => syncSelectedDestination(true), 350);
+  });
+  $('note').addEventListener('change', () => syncSelectedDestination(true));
   $('toggle-project').addEventListener('click', () => {
     $('project-form').hidden = !$('project-form').hidden;
   });
@@ -3467,6 +3510,7 @@ function bind() {
     if (!state.categories[proj.code]) state.categories[proj.code] = [];
     cacheCatalog(); renderProjects();
     $('project-select').value = proj.code; renderCategories();
+    syncSelectedDestination(false);
     await queuePut({
       id: uid(), kind: 'record', fileName: `bf-record-project-${uid()}.json`,
       record: { type: 'project', project: proj },
@@ -3499,6 +3543,8 @@ function bind() {
     }
     renderCategories();
     $('category-select').value = cat.id;
+    renderCategories();
+    syncSelectedDestination(false);
     $('new-category').value = '';
     $('category-form').hidden = true;
     toast(`Hạng mục: ${cat.name}`);
@@ -3735,6 +3781,7 @@ if (typeof module !== 'undefined') module.exports = {
   buildflowReceipt, buildflowDisplayPath, normalizeBuildflowItems,
   buildflowFilterOptions, filterBuildflowItems, buildflowThumbUrl,
   buildflowListUrl,
+  applyDestinationToSelected,
   stagedDestination, groupStagedForSend, sendConfirmSummary,
   canConfirmSend, createSendConfirmManager
 };

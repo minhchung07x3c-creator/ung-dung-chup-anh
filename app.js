@@ -1582,11 +1582,11 @@ let lightboxDriveUrl = '';
 let lightboxRetry = false;
 let lightboxScrollY = 0;
 let lightboxLoadSeq = 0;
-let lightboxAbort = null;
+let lightboxReader = null;
 let lightboxObjectUrl = '';
 function stopLightboxMedia() {
   lightboxLoadSeq++;
-  if (lightboxAbort) { try { lightboxAbort.abort(); } catch (_) {} lightboxAbort = null; }
+  if (lightboxReader) { try { lightboxReader.cancel(); } catch (_) {} lightboxReader = null; }
   const media = $('lightbox-media');
   const vid = media && media.querySelector('video');
   if (vid) { try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {} }
@@ -1685,14 +1685,13 @@ async function loadLightboxDriveMedia(it, driveId) {
   const bar = media.querySelector('.lightbox-player-bar span');
   const pctEl = media.querySelector('.vip-load-pct');
   const detail = media.querySelector('.lightbox-player-detail');
-  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  lightboxAbort = ctrl;
   try {
     const token = await ensureToken(false);
     if (seq !== lightboxLoadSeq) return;
+    // Không kèm AbortSignal: iOS có thể tự huỷ fetch file lớn khi có signal.
+    // Đóng hộp xem lớn thì stopLightboxMedia huỷ reader + seq chặn kết quả cũ.
     const res = await fetch(driveMediaUrl(driveId), {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: ctrl ? ctrl.signal : undefined
+      headers: { Authorization: `Bearer ${token}` }
     });
     if (!res.ok) {
       let msg = `HTTP ${res.status}`; let j = null;
@@ -1704,6 +1703,7 @@ async function loadLightboxDriveMedia(it, driveId) {
     const chunks = []; let loaded = 0;
     if (res.body && res.body.getReader) {
       const reader = res.body.getReader();
+      lightboxReader = reader;
       for (;;) {
         const part = await reader.read();
         if (seq !== lightboxLoadSeq) { try { reader.cancel(); } catch (_) {} return; }
@@ -1720,30 +1720,48 @@ async function loadLightboxDriveMedia(it, driveId) {
       if (seq !== lightboxLoadSeq) return;
       chunks.push(new Uint8Array(buf)); loaded = buf.byteLength;
     }
-    const blob = new Blob(chunks,
-      { type: lightboxMime(it, res.headers.get('content-type')) });
+    if (!loaded) throw new Error('Drive trả về file rỗng.');
+    if (len && loaded < len) throw new Error(
+      'Tải chưa đủ file (' + formatMB(loaded) + ' / ' + formatMB(len) + '), mạng có thể đã đứt giữa chừng.');
+    const mime = lightboxMime(it, res.headers.get('content-type'));
     if (seq !== lightboxLoadSeq) return;
-    lightboxObjectUrl = URL.createObjectURL(blob);
     if (it.isVideo) {
-      const vid = mountVipPlayer(media, it, lightboxObjectUrl,
-        `Đã tải ${formatMB(loaded)} · chạm video để phát/tạm dừng, kéo thanh cam-vàng để tua.`,
-        () => {
-          if (seq === lightboxLoadSeq) showLightboxMediaError(it, driveId,
-            'iPhone chưa phát được định dạng video này trong app.');
-        });
-      const p = vid.play();
-      if (p && p.catch) p.catch(() => {});
+      // Không tự phát: tải xong là mất cử chỉ chạm, iOS chặn autoplay có
+      // tiếng. Nút phát lớn ở giữa hiện rõ để anh chạm là phát ngay.
+      // Lỗi decode (vd .mov) thử lại một lần với mime thay thế mp4/quicktime.
+      let triedAlt = false;
+      const mount = (type) => {
+        if (lightboxObjectUrl) { try { URL.revokeObjectURL(lightboxObjectUrl); } catch (_) {} }
+        lightboxObjectUrl = URL.createObjectURL(new Blob(chunks, { type }));
+        mountVipPlayer(media, it, lightboxObjectUrl,
+          `Đã tải ${formatMB(loaded)} · chạm nút phát lớn ở giữa để xem, kéo thanh cam-vàng để tua.`,
+          () => {
+            if (seq !== lightboxLoadSeq) return;
+            if (!triedAlt) {
+              triedAlt = true;
+              mount(type === 'video/quicktime' ? 'video/mp4' : 'video/quicktime');
+            } else {
+              showLightboxMediaError(it, driveId,
+                'iPhone chưa phát được định dạng video này trong app. Chạm Mở trên Drive ở dưới để xem.');
+            }
+          });
+      };
+      mount(mime);
     } else {
+      lightboxObjectUrl = URL.createObjectURL(new Blob(chunks, { type: mime }));
       media.innerHTML = `<div class="vip-photo-frame"><img class="thumb-sharp vip-photo" src="${lightboxObjectUrl}" alt=""></div>`;
     }
   } catch (err) {
     if (seq !== lightboxLoadSeq) return;
     if (err && err.name === 'AbortError') return;
+    const authMsg = (err && err.code === 'auth') ||
+      /Đăng nhập|hết hạn/.test(String((err && err.message) || ''));
     showLightboxMediaError(it, driveId,
       'Chưa tải được ' + (it.isVideo ? 'video' : 'ảnh') + ' từ Drive: ' +
-      ((err && err.message) || err));
+      ((err && err.message) || err) +
+      (authMsg ? ' Đóng hộp này, chạm Đăng nhập ở màn hình chính rồi mở lại video. Mở bằng Safari thì Safari chưa có phiên đăng nhập của app đã cài.' : ''));
   } finally {
-    if (lightboxAbort === ctrl) lightboxAbort = null;
+    lightboxReader = null;
   }
 }
 function showLightboxMediaError(it, driveId, message) {

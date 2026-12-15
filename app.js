@@ -1595,6 +1595,78 @@ function stopLightboxMedia() {
     lightboxObjectUrl = '';
   }
 }
+
+// v25: trình phát Liquid Glass VIP — khung kính, viên tên file, nút phát lớn,
+// thanh điều khiển kính nổi (tua cam-vàng/thời gian/toàn màn hình gốc iPhone).
+function fmtPlayerTime(sec) {
+  sec = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), ss = sec % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? h + ':' : '') + mm + ':' + String(ss).padStart(2, '0');
+}
+function mountVipPlayer(media, it, src, note, onError) {
+  media.innerHTML =
+    `<div class="vip-player">` +
+    `<video class="lightbox-video" src="${src}" playsinline preload="auto"></video>` +
+    `<div class="vip-player-top"><span class="vip-file-pill">${escapeHtmlPhone(it.name || 'Video')}</span></div>` +
+    `<button type="button" class="vip-big-play" aria-label="Phát video">` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg></button>` +
+    `<div class="vip-controls">` +
+    `<button type="button" class="vip-play-btn" aria-label="Phát hoặc tạm dừng">` +
+    `<svg class="vip-ico-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>` +
+    `<svg class="vip-ico-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg></button>` +
+    `<input class="vip-seek" type="range" min="0" max="1000" value="0" aria-label="Tua video">` +
+    `<span class="vip-time">0:00 / 0:00</span>` +
+    `<button type="button" class="vip-full-btn" aria-label="Toàn màn hình">` +
+    `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>` +
+    `</div></div>` +
+    (note ? `<div class="lightbox-player-note">${note}</div>` : '');
+  const frame = media.querySelector('.vip-player');
+  const vid = media.querySelector('video');
+  const bigPlay = media.querySelector('.vip-big-play');
+  const playBtn = media.querySelector('.vip-play-btn');
+  const seek = media.querySelector('.vip-seek');
+  const time = media.querySelector('.vip-time');
+  const fullBtn = media.querySelector('.vip-full-btn');
+  function syncState() {
+    const playing = !vid.paused && !vid.ended;
+    frame.classList.toggle('is-playing', playing);
+    bigPlay.hidden = playing;
+  }
+  function syncTime() {
+    const dur = Number(vid.duration) || 0;
+    const cur = Number(vid.currentTime) || 0;
+    const pct = dur ? Math.min(100, cur / dur * 100) : 0;
+    if (document.activeElement !== seek) seek.value = String(Math.round(pct * 10));
+    seek.style.setProperty('--seek-pct', pct + '%');
+    time.textContent = fmtPlayerTime(cur) + ' / ' + fmtPlayerTime(dur);
+  }
+  function togglePlay() {
+    if (vid.paused || vid.ended) { const pr = vid.play(); if (pr && pr.catch) pr.catch(() => {}); }
+    else vid.pause();
+  }
+  vid.addEventListener('click', togglePlay);
+  bigPlay.addEventListener('click', togglePlay);
+  playBtn.addEventListener('click', togglePlay);
+  ['play', 'pause', 'ended'].forEach(ev => vid.addEventListener(ev, syncState));
+  ['loadedmetadata', 'durationchange', 'timeupdate', 'seeked'].forEach(ev =>
+    vid.addEventListener(ev, syncTime));
+  seek.addEventListener('input', () => {
+    const dur = Number(vid.duration) || 0;
+    if (dur) vid.currentTime = Number(seek.value) / 1000 * dur;
+    seek.style.setProperty('--seek-pct', (Number(seek.value) / 10) + '%');
+  });
+  fullBtn.addEventListener('click', () => {
+    try {
+      if (vid.webkitEnterFullscreen) vid.webkitEnterFullscreen();
+      else if (vid.requestFullscreen) vid.requestFullscreen();
+      else if (frame.requestFullscreen) frame.requestFullscreen();
+    } catch (_) {}
+  });
+  if (onError) vid.addEventListener('error', onError);
+  syncState(); syncTime();
+  return vid;
+}
 // Tải file từ Drive theo từng khúc để hiện % thật; đóng hộp là huỷ tải và
 // giải phóng bộ nhớ. Chỉ chạy khi anh chạm mở mục, không tải ngầm ở lưới.
 async function loadLightboxDriveMedia(it, driveId) {
@@ -1604,11 +1676,14 @@ async function loadLightboxDriveMedia(it, driveId) {
   const total = Number(it.size) || 0;
   media.innerHTML =
     `<div class="lightbox-player-status" role="status">` +
+    `<div class="vip-load-orb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></div>` +
     `<div class="lightbox-player-title">${it.isVideo ? 'Đang tải video để phát trong app…' : 'Đang tải ảnh thật từ Drive…'}</div>` +
+    `<div class="vip-load-pct">0%</div>` +
     `<div class="lightbox-player-bar"><span style="width:0%"></span></div>` +
     `<div class="lightbox-player-detail">0%${total ? ' · 0 / ' + formatMB(total) : ''}</div>` +
     `<div class="lightbox-player-note">Đóng hộp này là dừng tải. Nút Mở trên Drive ở dưới vẫn dùng được.</div></div>`;
   const bar = media.querySelector('.lightbox-player-bar span');
+  const pctEl = media.querySelector('.vip-load-pct');
   const detail = media.querySelector('.lightbox-player-detail');
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   lightboxAbort = ctrl;
@@ -1636,6 +1711,7 @@ async function loadLightboxDriveMedia(it, driveId) {
         chunks.push(part.value); loaded += part.value.length;
         const pct = len ? Math.min(100, Math.round(loaded / len * 100)) : 0;
         if (bar) bar.style.width = pct + '%';
+        if (pctEl) pctEl.textContent = len ? pct + '%' : formatMB(loaded);
         if (detail) detail.textContent = (len ? pct + '% · ' : '') +
           formatMB(loaded) + (len ? ' / ' + formatMB(len) : ' đã tải');
       }
@@ -1649,18 +1725,16 @@ async function loadLightboxDriveMedia(it, driveId) {
     if (seq !== lightboxLoadSeq) return;
     lightboxObjectUrl = URL.createObjectURL(blob);
     if (it.isVideo) {
-      media.innerHTML =
-        `<video class="lightbox-video" src="${lightboxObjectUrl}" controls playsinline preload="auto"></video>` +
-        `<div class="lightbox-player-note">Đã tải ${formatMB(loaded)} · chạm ▶ để phát, tua/tạm dừng/toàn màn hình bằng nút gốc iPhone.</div>`;
-      const vid = media.querySelector('video');
-      vid.addEventListener('error', () => {
-        if (seq === lightboxLoadSeq) showLightboxMediaError(it, driveId,
-          'iPhone chưa phát được định dạng video này trong app.');
-      });
+      const vid = mountVipPlayer(media, it, lightboxObjectUrl,
+        `Đã tải ${formatMB(loaded)} · chạm video để phát/tạm dừng, kéo thanh cam-vàng để tua.`,
+        () => {
+          if (seq === lightboxLoadSeq) showLightboxMediaError(it, driveId,
+            'iPhone chưa phát được định dạng video này trong app.');
+        });
       const p = vid.play();
       if (p && p.catch) p.catch(() => {});
     } else {
-      media.innerHTML = `<img class="thumb-sharp" src="${lightboxObjectUrl}" alt="">`;
+      media.innerHTML = `<div class="vip-photo-frame"><img class="thumb-sharp vip-photo" src="${lightboxObjectUrl}" alt=""></div>`;
     }
   } catch (err) {
     if (seq !== lightboxLoadSeq) return;
@@ -1699,9 +1773,8 @@ function openLightbox(it) {
   lightboxScrollY = window.scrollY || 0;
   const driveId = it.driveId || '';
   if (it.previewUrl) {
-    media.innerHTML = it.isVideo
-      ? `<video src="${it.previewUrl}" controls playsinline preload="metadata"></video>`
-      : `<img class="thumb-sharp" src="${it.previewUrl}" alt="">`;
+    if (it.isVideo) mountVipPlayer(media, it, it.previewUrl, '', null);
+    else media.innerHTML = `<div class="vip-photo-frame"><img class="thumb-sharp vip-photo" src="${it.previewUrl}" alt=""></div>`;
   } else if (it.isVideo && driveId) {
     // v24: phát trực tiếp trong app bằng thẻ video gốc iPhone; video rất
     // lớn thì hỏi trước, nút Mở trên Drive ở dưới là đường dự phòng.
@@ -1709,7 +1782,7 @@ function openLightbox(it) {
     else loadLightboxDriveMedia(it, driveId);
   } else if (it.thumbnailLink) {
     media.innerHTML = `<div class="lightbox-wait">Đang lấy ảnh thật từ Drive…</div>` +
-      `<img class="thumb-sharp" alt="" hidden>`;
+      `<div class="vip-photo-frame"><img class="thumb-sharp vip-photo" alt="" hidden></div>`;
     const img = media.querySelector('img');
     loadDriveThumb(img, { id: driveId, thumbnailLink: it.thumbnailLink }, 1600)
       .then((ok) => {

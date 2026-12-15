@@ -1280,3 +1280,76 @@ html[data-theme="dark"] #send-confirm-warning{background:rgba(127,29,29,.58);col
    khớp theme-color để safe-area trên cùng liền màu app. Thiết kế còn lại giữ nguyên. */
 html{background-color:#eef2f5;color-scheme:light}
 html[data-theme="dark"]{background-color:#0b1020;color-scheme:dark}
+
+/* v25: trình phát video Liquid Glass VIP (A) + khung kính xem ảnh lớn */
+#lightbox{background:radial-gradient(120% 90% at 50% 0%,rgba(76,29,149,.55),transparent 55%),radial-gradient(100% 80% at 85% 100%,rgba(249,115,22,.28),transparent 50%),rgba(2,6,23,.96)}
+#lightbox-close{width:44px;height:44px;z-index:3;border:1px solid rgba(255,255,255,.55);
+  background:linear-gradient(145deg,rgba(255,255,255,.34),rgba(255,255,255,.1));
+  backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%);
+  box-shadow:0 14px 32px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.65)}
+.vip-player{position:relative;width:min(100%,560px);border-radius:26px;overflow:hidden;
+  background:#000;border:1px solid rgba(255,255,255,.5);
+  box-shadow:0 30px 70px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.12),0 18px 44px rgba(124,58,237,.28),inset 0 1px 0 rgba(255,255,255,.5)}
+#lightbox-media .vip-player .lightbox-video{display:block;width:100%;max-height:68dvh;border-radius:0;box-shadow:none;background:#000}
+.vip-player-top{position:absolute;top:11px;left:11px;right:64px;z-index:2;pointer-events:none;display:flex}
+.vip-file-pill{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  padding:7px 12px;border-radius:999px;color:#fff;font-size:12px;font-weight:850;
+  background:linear-gradient(145deg,rgba(255,255,255,.3),rgba(2,6,23,.42));
+  border:1px solid rgba(255,255,255,.5);
+  backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+  box-shadow:0 10px 24px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.6)}
+.vip-big-play{position:absolute;inset:0;margin:auto;z-index:2;width:82px;height:82px;border-radius:50%;
+  border:1.5px solid rgba(255,255,255,.9);cursor:pointer;color:#dc2626;
+  background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(255,255,255,.62));
+  backdrop-filter:blur(14px) saturate(160%);-webkit-backdrop-filter:blur(14px) saturate(160%);
+  box-shadow:0 22px 48px rgba(0,0,0,.5),0 0 34px rgba(249,115,22,.35),inset 0 1.5px 0 #fff;
+  display:grid;place-items:center;transition:transform .18s ease}
+.vip-big-play:active{transform:scale(.93)}
+.vip-big-play svg{width:36px;height:36px;fill:currentColor;margin-left:5px}
+.vip-big-play[hidden]{display:none}
+.vip-controls{position:absolute;left:12px;right:12px;bottom:12px;z-index:2;
+  display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:18px;color:#fff;
+  background:linear-gradient(145deg,rgba(255,255,255,.24),rgba(2,6,23,.55));
+  border:1px solid rgba(255,255,255,.45);
+  backdrop-filter:blur(16px) saturate(165%);-webkit-backdrop-filter:blur(16px) saturate(165%);
+  box-shadow:0 16px 36px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.55)}
+.vip-play-btn,.vip-full-btn{flex:none;width:38px;height:38px;border-radius:50%;cursor:pointer;color:#fff;
+  border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.16);
+  display:grid;place-items:center;padding:0}
+.vip-play-btn svg,.vip-full-btn svg{width:19px;height:19px;fill:currentColor}
+.vip-player .vip-ico-pause{display:none}
+.vip-player.is-playing .vip-ico-pause{display:block}
+.vip-player.is-playing .vip-ico-play{display:none}
+.vip-seek{flex:1;min-width:0;-webkit-appearance:none;appearance:none;height:6px;border-radius:99px;cursor:pointer;
+  background:linear-gradient(90deg,#f97316,#facc15) 0/var(--seek-pct,0%) 100% no-repeat,rgba(255,255,255,.32)}
+.vip-seek::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:19px;height:19px;border-radius:50%;
+  background:linear-gradient(145deg,#fff,#fed7aa);border:1.5px solid rgba(255,255,255,.95);
+  box-shadow:0 6px 16px rgba(0,0,0,.45),0 0 14px rgba(249,115,22,.55)}
+.vip-seek::-moz-range-thumb{width:19px;height:19px;border-radius:50%;background:#fff;border:1.5px solid #fdba74}
+.vip-time{flex:none;font-size:11.5px;font-weight:850;font-variant-numeric:tabular-nums;white-space:nowrap}
+.vip-photo-frame{border-radius:26px;overflow:hidden;border:1px solid rgba(255,255,255,.5);
+  box-shadow:0 30px 70px rgba(0,0,0,.65),0 18px 44px rgba(124,58,237,.25),inset 0 1px 0 rgba(255,255,255,.5)}
+.vip-photo-frame:has(img[hidden]){display:none}
+#lightbox-media .vip-photo-frame .vip-photo{display:block;max-width:100%;max-height:68dvh;border-radius:0;box-shadow:none}
+.lightbox-player-status{border-radius:26px;padding:24px 20px;
+  background:linear-gradient(150deg,rgba(255,255,255,.26),rgba(76,29,149,.34) 55%,rgba(2,6,23,.5));
+  border:1px solid rgba(255,255,255,.5);
+  backdrop-filter:blur(18px) saturate(165%);-webkit-backdrop-filter:blur(18px) saturate(165%);
+  box-shadow:0 28px 64px rgba(0,0,0,.55),0 16px 40px rgba(124,58,237,.3),inset 0 1px 0 rgba(255,255,255,.6)}
+.vip-load-orb{width:66px;height:66px;margin:0 auto;border-radius:50%;display:grid;place-items:center;color:#dc2626;
+  background:linear-gradient(145deg,rgba(255,255,255,.96),rgba(255,255,255,.6));
+  border:1.5px solid rgba(255,255,255,.9);
+  box-shadow:0 18px 40px rgba(0,0,0,.45),0 0 30px rgba(249,115,22,.35),inset 0 1.5px 0 #fff}
+.vip-load-orb svg{width:29px;height:29px;fill:currentColor;margin-left:4px}
+.vip-load-pct{font-size:34px;font-weight:900;line-height:1;color:#fff;
+  text-shadow:0 4px 20px rgba(249,115,22,.55);font-variant-numeric:tabular-nums}
+.lightbox-player-bar{height:9px;background:rgba(255,255,255,.24);box-shadow:inset 0 1px 3px rgba(0,0,0,.35)}
+.lightbox-player-bar span{box-shadow:0 0 16px rgba(249,115,22,.65)}
+.lightbox-wait{border-radius:24px;
+  background:linear-gradient(150deg,rgba(255,255,255,.24),rgba(2,6,23,.46));
+  border:1px solid rgba(255,255,255,.45);
+  backdrop-filter:blur(16px) saturate(160%);-webkit-backdrop-filter:blur(16px) saturate(160%);
+  box-shadow:0 24px 56px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.55)}
+@media (max-width:380px){.vip-big-play{width:72px;height:72px}.vip-controls{gap:8px;padding:9px 10px}
+  .vip-time{font-size:10.5px}.vip-play-btn,.vip-full-btn{width:34px;height:34px}}
+@media (prefers-reduced-motion:reduce){.vip-big-play{transition:none}}

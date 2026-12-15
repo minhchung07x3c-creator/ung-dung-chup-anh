@@ -169,14 +169,14 @@ function renderDeleteUndoPill(entry) {
   const fg = $('delete-undo-fg');
   const num = $('delete-undo-num');
   const circumference = 2 * Math.PI * 10;
-  const tick = () => {
+  const countStep = () => {
     if (pendingDelete !== entry) return;
     const left = Math.max(0, entry.deadline - Date.now());
     if (fg) fg.style.strokeDasharray = (circumference * left / DELETE_UNDO_MS).toFixed(2) + ' ' + circumference.toFixed(2);
     if (num) num.textContent = String(Math.max(1, Math.ceil(left / 1000)));
-    if (left > 0) deleteUndoRaf = requestAnimationFrame(tick);
+    if (left > 0) deleteUndoRaf = requestAnimationFrame(countStep);
   };
-  tick();
+  countStep();
 }
 const deleteUndoManager = createDeleteUndoManager({ onChange: renderDeleteUndoPill });
 function isPendingDelete(kind, id) {
@@ -331,6 +331,7 @@ async function queueAllMerged() {
       status: u.status || it.status, error: u.error || ''
     });
   });
+  items.forEach(it => { if (it.status === 'paused') pausedQueueIds.add(it.id); });
   return items;
 }
 // Nháp sắp gửi: dữ liệu và metadata ghi riêng.
@@ -371,7 +372,186 @@ function backoffMs(attempts) {
 // Mục nào được gửi ngay: bỏ qua mục đang hẹn thử lại (trừ khi bấm Gửi lại),
 // các mục còn lại vẫn đi tiếp — một mục lỗi không chặn cả hàng.
 function selectQueueItems(items, now, force) {
-  return queueOrder(items).filter(it => force || !it.nextRetryAt || it.nextRetryAt <= now);
+  return queueOrder(items).filter(it => it.status !== 'paused' &&
+    (force || !it.nextRetryAt || it.nextRetryAt <= now));
+}
+
+// ---------- v27: tạm dừng/gửi tiếp từng mục ----------
+const pausedQueueIds = new Set();
+const activeUploadXhrs = new Map();
+function pausedUploadError() {
+  const err = new Error('Đã tạm dừng gửi mục này.');
+  err.code = 'paused';
+  return err;
+}
+function isQueuePaused(itemOrId) {
+  const id = typeof itemOrId === 'string' ? itemOrId : (itemOrId && itemOrId.id);
+  return Boolean(id && (pausedQueueIds.has(id) ||
+    (itemOrId && typeof itemOrId === 'object' && itemOrId.status === 'paused')));
+}
+function throwIfQueuePaused(item) {
+  if (isQueuePaused(item)) throw pausedUploadError();
+}
+function registerUploadXhr(itemId, xhr) {
+  if (!itemId || !xhr) return () => {};
+  activeUploadXhrs.set(itemId, xhr);
+  return () => {
+    if (activeUploadXhrs.get(itemId) === xhr) activeUploadXhrs.delete(itemId);
+  };
+}
+function abortActiveUpload(itemId) {
+  const xhr = activeUploadXhrs.get(itemId);
+  if (xhr) { try { xhr.abort(); } catch (_) {} }
+}
+function queuePauseLabel(item, pct) {
+  return isQueuePaused(item)
+    ? `Đã tạm dừng ở ${pct || 0}%`
+    : (item && item.status === 'sending' ? `Đang gửi · ${pct || 0}%` : `Chờ gửi · ${pct || 0}%`);
+}
+// ---------- v27: chất lượng video ----------
+const VIDEO_QUALITY_KEY = 'bfph-video-quality';
+const VIDEO_QUALITIES = {
+  '720p': { label: '720p', width: 1280, height: 720, frameRate: 30,
+    videoBitsPerSecond: 4000000, desc: '720p nhẹ, gửi nhanh, hợp khi mạng yếu.' },
+  '1080p': { label: '1080p', width: 1920, height: 1080, frameRate: 30,
+    videoBitsPerSecond: 8000000, desc: '1080p chuẩn hiện trường, dung lượng vừa.' },
+  '2k': { label: '2K', width: 2560, height: 1440, frameRate: 30,
+    videoBitsPerSecond: 16000000, desc: '2K nét hơn, file lớn và gửi lâu hơn.' },
+  '4k': { label: '4K', width: 3840, height: 2160, frameRate: 30,
+    videoBitsPerSecond: 35000000, desc: '4K nét nhất, file rất lớn; iPhone cấp mức nào app báo đúng mức đó.' }
+};
+function normalizeVideoQuality(q) {
+  return Object.prototype.hasOwnProperty.call(VIDEO_QUALITIES, q) ? q : '1080p';
+}
+function readVideoQuality(storage) {
+  try {
+    const store = storage || (typeof localStorage !== 'undefined' ? localStorage : null);
+    return normalizeVideoQuality(store ? store.getItem(VIDEO_QUALITY_KEY) : '');
+  } catch (_) { return '1080p'; }
+}
+let videoQuality = readVideoQuality();
+let lastVideoSettings = null;
+function videoConstraintsForQuality(q) {
+  const v = VIDEO_QUALITIES[normalizeVideoQuality(q)];
+  return { facingMode: 'environment',
+    width: { ideal: v.width, max: v.width },
+    height: { ideal: v.height, max: v.height },
+    frameRate: { ideal: v.frameRate, max: 60 } };
+}
+function actualVideoQualityLabel(settings) {
+  const w = Number(settings && settings.width) || 0;
+  const h = Number(settings && settings.height) || 0;
+  if (!w || !h) return '';
+  const shortSide = Math.min(w, h);
+  if (shortSide >= 2160) return '4K';
+  if (shortSide >= 1440) return '2K';
+  if (shortSide >= 1080) return '1080p';
+  if (shortSide >= 720) return '720p';
+  return w + '×' + h;
+}
+function videoQualityRank(label) {
+  return { '720p': 1, '1080p': 2, '2K': 3, '4K': 4 }[label] || 0;
+}
+function qualityFallbackOrder(q) {
+  const order = ['4k', '2k', '1080p', '720p'];
+  return order.slice(order.indexOf(normalizeVideoQuality(q)));
+}
+// ---------- v27: hộp chờ cho tác vụ nặng ----------
+let busyDepth = 0;
+let busyCancelAction = null;
+let busyLastPaint = 0;
+function busyYield() {
+  return new Promise(resolve => {
+    const done = () => setTimeout(resolve, 24);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+    } else done();
+  });
+}
+function showBusy(opts) {
+  const o = opts || {};
+  busyDepth += 1;
+  const box = typeof document !== 'undefined' ? $('busy-dialog') : null;
+  if (!box) return busyDepth;
+  $('busy-title').textContent = 'Bro chờ chút nhé';
+  $('busy-text').textContent = o.text || 'Đang chuẩn bị… Đừng tắt app, xong em mở ngay.';
+  busyCancelAction = typeof o.onCancel === 'function' ? o.onCancel : null;
+  const cancel = $('busy-cancel');
+  if (cancel) {
+    cancel.hidden = !busyCancelAction;
+    cancel.textContent = o.cancelLabel || 'Đóng hộp xem';
+  }
+  box.hidden = false;
+  updateBusy(o, true);
+  return busyDepth;
+}
+function updateBusy(opts, force) {
+  const o = opts || {};
+  const box = typeof document !== 'undefined' ? $('busy-dialog') : null;
+  if (!box || box.hidden) return;
+  const now = Date.now();
+  if (!force && now - busyLastPaint < 120) return;
+  busyLastPaint = now;
+  if (o.text) $('busy-text').textContent = o.text;
+  const loaded = Number(o.loaded) || 0;
+  const total = Number(o.total) || 0;
+  const pct = o.pct != null ? Math.min(100, Math.max(0, Math.round(o.pct)))
+    : (total > 0 ? Math.min(100, Math.round(loaded * 100 / total)) : null);
+  box.classList.toggle('indeterminate', pct == null);
+  const fill = $('busy-bar-fill');
+  if (fill) fill.style.width = (pct == null ? 38 : pct) + '%';
+  const detail = $('busy-detail');
+  if (detail) {
+    detail.textContent = o.detail || (pct == null
+      ? (loaded ? 'Đã xử lý ' + formatMB(loaded) : 'Đang xử lý…')
+      : pct + '%' + (total ? ' · ' + formatMB(loaded) + ' / ' + formatMB(total) : ''));
+  }
+}
+function hideBusy() {
+  busyDepth = Math.max(0, busyDepth - 1);
+  if (busyDepth > 0) return;
+  busyCancelAction = null;
+  const box = typeof document !== 'undefined' ? $('busy-dialog') : null;
+  if (box) box.hidden = true;
+}
+async function withBusy(opts, task) {
+  showBusy(opts);
+  try {
+    await busyYield();
+    return await task((next) => updateBusy(next));
+  } finally { hideBusy(); }
+}
+function isHeavyWork(count, bytes) {
+  return (count || 0) > 3 || (bytes || 0) > 20 * 1024 * 1024;
+}
+// ---------- v27: khóa khung + giảm giật khi cuộn ----------
+function bindFrameLockAndPerf() {
+  if (typeof document === 'undefined' || document.__bfFrameLockBound) return;
+  document.__bfFrameLockBound = true;
+  const allowZoom = (target) => Boolean(target && target.closest &&
+    target.closest('#lightbox,.vip-photo-frame,.vip-player'));
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(name => {
+    document.addEventListener(name, (e) => {
+      if (!allowZoom(e.target)) e.preventDefault();
+    }, { passive: false });
+  });
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches && e.touches.length > 1 && !allowZoom(e.target)) e.preventDefault();
+  }, { passive: false });
+  document.addEventListener('dblclick', (e) => {
+    if (!allowZoom(e.target) && !(e.target.closest &&
+      e.target.closest('input,textarea,select'))) e.preventDefault();
+  }, { passive: false });
+  let scrollTimer = 0;
+  window.addEventListener('scroll', () => {
+    document.body.classList.add('is-scrolling');
+    if (scrollTimer) clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => document.body.classList.remove('is-scrolling'), 140);
+  }, { passive: true });
+  const cancel = $('busy-cancel');
+  if (cancel) cancel.addEventListener('click', () => {
+    if (busyCancelAction) busyCancelAction();
+  });
 }
 // Parse header Range của Drive 308, vd "bytes=0-4194303" -> 4194304 byte đã nhận.
 function parseRangeHeader(range) {
@@ -994,11 +1174,12 @@ function authError() {
   const err = new Error('Phiên Google đã hết hạn, chạm Đăng nhập để tiếp tục gửi.');
   err.code = 'auth'; return err;
 }
-async function xhrSendBlob(url, blob, mime, token, onProgress) {
+async function xhrSendBlob(url, blob, mime, token, onProgress, itemId) {
   // File nhỏ: gửi byte thô một mạch như cũ (ổn định trên iPhone).
   const bytes = await blob.arrayBuffer();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const unregister = registerUploadXhr(itemId, xhr);
     xhr.open('POST', url);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.setRequestHeader('Content-Type', mime);
@@ -1017,16 +1198,19 @@ async function xhrSendBlob(url, blob, mime, token, onProgress) {
       'Không kết nối được Google Drive ở bước tải file lên (mạng bị chặn). File vẫn nằm trong hàng chờ.'));
     xhr.ontimeout = () => reject(new Error(
       'Tải file lên quá lâu không xong. File vẫn nằm trong hàng chờ, app sẽ tự thử lại.'));
+    xhr.onabort = () => { unregister(); reject(pausedUploadError()); };
+    const settle = () => unregister();
+    xhr.addEventListener('loadend', settle);
     xhr.send(bytes);
   });
 }
-async function driveUpload(meta, blob, onProgress, onCreated) {
+async function driveUpload(meta, blob, onProgress, onCreated, itemId) {
   // Gửi thẳng nội dung file trước, gắn tên/thư mục/thông tin sau.
   const mime = meta.mimeType || blob.type || 'application/octet-stream';
   const token = await ensureToken(false);
   const created = await xhrSendBlob(
     'https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id',
-    blob, mime, token, onProgress);
+    blob, mime, token, onProgress, itemId);
   if (!created.id) throw new Error('Drive không trả mã file sau khi tải lên, app sẽ kiểm tra chống trùng rồi thử lại.');
   // Lưu mã file ngay, trước bước gắn thông tin, để không tải lại nếu bước sau lỗi.
   if (onCreated) await onCreated(created.id);
@@ -1079,9 +1263,10 @@ async function resumableInit(meta, mime, size) {
   if (!uri) throw new Error('Drive không trả địa chỉ phiên gửi nối tiếp.');
   return uri;
 }
-function xhrPutChunk(sessionUri, bytes, contentRange, mime, onChunkProgress) {
+function xhrPutChunk(sessionUri, bytes, contentRange, mime, onChunkProgress, itemId) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    const unregister = registerUploadXhr(itemId, xhr);
     xhr.open('PUT', sessionUri);
     if (mime) xhr.setRequestHeader('Content-Type', mime);
     xhr.setRequestHeader('Content-Range', contentRange);
@@ -1096,6 +1281,8 @@ function xhrPutChunk(sessionUri, bytes, contentRange, mime, onChunkProgress) {
     };
     xhr.onerror = () => reject(new Error('Mất kết nối giữa lúc gửi. App sẽ nối tiếp từ chỗ đã gửi được.'));
     xhr.ontimeout = () => reject(new Error('Một khúc gửi quá lâu không xong. App sẽ nối tiếp từ chỗ đã gửi được.'));
+    xhr.onabort = () => { unregister(); reject(pausedUploadError()); };
+    xhr.addEventListener('loadend', () => unregister());
     xhr.send(bytes || null);
   });
 }
@@ -1103,9 +1290,10 @@ async function driveUploadResumable(item, meta, blob, onProgress) {
   const mime = meta.mimeType || blob.type || 'application/octet-stream';
   const total = blob.size;
   let offset = item.uploadedBytes || 0;
+  throwIfQueuePaused(item);
   if (item.sessionUri) {
     // Hỏi Drive đã nhận tới đâu để nối đúng chỗ (kể cả sau khi đóng app).
-    const probe = await xhrPutChunk(item.sessionUri, null, `bytes */${total}`, '', null);
+    const probe = await xhrPutChunk(item.sessionUri, null, `bytes */${total}`, '', null, item.id);
     if (probe.status === 200 || probe.status === 201) {
       if (probe.json.id) return probe.json;
       offset = total;
@@ -1123,16 +1311,18 @@ async function driveUploadResumable(item, meta, blob, onProgress) {
     if (onProgress) onProgress(offset, total);
     if (offset >= total && probe.json.id) return probe.json;
   }
+  throwIfQueuePaused(item);
   if (!item.sessionUri) {
     item.sessionUri = await resumableInit(meta, mime, total);
     item.uploadedBytes = 0; offset = 0;
     await persistUploadState(item).catch(() => {});
   }
   while (offset < total) {
+    throwIfQueuePaused(item);
     const plan = chunkPlan(offset, total, UPLOAD_CHUNK);
     const bytes = await blob.slice(plan.start, plan.end).arrayBuffer();
     // Không báo % theo byte đang bay: chỉ 308/final mới là Drive đã nhận.
-    const res = await xhrPutChunk(item.sessionUri, bytes, plan.contentRange, mime, null);
+    const res = await xhrPutChunk(item.sessionUri, bytes, plan.contentRange, mime, null, item.id);
     if (res.status === 308) {
       offset = parseRangeHeader(res.range) || plan.end;
     } else if (res.status === 200 || res.status === 201) {
@@ -1182,7 +1372,7 @@ async function resetStuckSending() {
 }
 function scheduleRetryTimer(items) {
   if (state.retryTimer) { clearTimeout(state.retryTimer); state.retryTimer = 0; }
-  const future = (items || []).map(i => i.nextRetryAt || 0).filter(t => t > Date.now());
+  const future = (items || []).filter(i => i.status !== 'paused').map(i => i.nextRetryAt || 0).filter(t => t > Date.now());
   if (!future.length) return;
   const wait = Math.min(Math.min(...future) - Date.now(), 5 * 60 * 1000);
   state.retryTimer = setTimeout(() => { state.retryTimer = 0; processQueue(false); }, Math.max(1000, wait));
@@ -1198,6 +1388,7 @@ async function resumeAutoSync() {
   }
 }
 async function uploadQueuePhoto(item, onProgress) {
+  throwIfQueuePaused(item);
   const m = item.meta;
   const blob = item.data
     ? new Blob([item.data], { type: item.mime || 'application/octet-stream' })
@@ -1237,6 +1428,7 @@ async function uploadQueuePhoto(item, onProgress) {
     item.fileReady = true;
     await persistUploadState(item).catch(() => {});
   }
+  throwIfQueuePaused(item);
   if (!item.driveFileId) {
     state.step = item.isVideo ? 'tải video lên' : 'tải ảnh lên';
     const created = blob.size > RESUMABLE_THRESHOLD
@@ -1244,13 +1436,14 @@ async function uploadQueuePhoto(item, onProgress) {
       : await driveUpload(meta, blob, null, async (id) => {
           item.driveFileId = id;
           await persistUploadState(item).catch(() => {});
-        });
+        }, item.id);
     item.driveFileId = created.id;
     item.fileReady = true;
     item.sessionUri = ''; item.uploadedBytes = blob.size;
     await persistUploadState(item).catch(() => {});
   }
   if (onProgress) onProgress(blob.size, blob.size);
+  throwIfQueuePaused(item);
   // Sidecar đầy đủ metadata (note dài, tên gốc) để laptop/BuildFlow đối chiếu.
   // Gắn bfPhotoId để tra chống trùng; đã có thì bỏ qua.
   if (!item.sidecarFileId) {
@@ -1285,13 +1478,14 @@ async function uploadQueuePhoto(item, onProgress) {
         item.sidecarFileId = id;
         item.sidecarReady = false;
         await persistUploadState(item).catch(() => {});
-      });
+      }, item.id);
     item.sidecarFileId = sidecar.id;
     item.sidecarReady = true;
     await persistUploadState(item).catch(() => {});
   }
 }
 async function uploadQueueRecord(item) {
+  throwIfQueuePaused(item);
   state.step = 'gửi bản ghi';
   const existing = await driveFindByAppProp('bfRecordId', item.id, state.inboxId);
   if (existing.length) return;
@@ -1313,13 +1507,37 @@ async function uploadQueueRecord(item) {
       item.driveFileId = id;
       item.fileReady = false;
       await persistUploadState(item).catch(() => {});
-    });
+    }, item.id);
   item.driveFileId = created.id;
   item.fileReady = true;
   await persistUploadState(item).catch(() => {});
 }
+async function toggleQueuePause(id) {
+  const items = await queueAllMerged().catch(() => []);
+  const item = items.find(i => i.id === id);
+  if (!item || isPendingDelete('queue', id)) return;
+  if (isQueuePaused(item)) {
+    pausedQueueIds.delete(id);
+    item.status = 'waiting'; item.error = ''; item.nextRetryAt = 0;
+    await persistUploadState(item).catch(() => {});
+    toast('Đang gửi tiếp từ chỗ Drive đã nhận.');
+    renderQueue();
+    if (state.processing) state.queueRerun = true;
+    else processQueue(false);
+    return;
+  }
+  pausedQueueIds.add(id);
+  item.status = 'paused'; item.error = ''; item.nextRetryAt = 0;
+  await persistUploadState(item).catch(() => {});
+  abortActiveUpload(id);
+  const pct = item.kind === 'photo' ? progressPct(itemLoadedBytes(item, state.progress), item.size || 0) : 0;
+  toast(item.kind === 'photo' && item.size > RESUMABLE_THRESHOLD
+    ? `Đã tạm dừng ở ${pct}%. Chạm ▶ để gửi tiếp đúng chỗ này.`
+    : `Đã tạm dừng ở ${pct}%. File nhỏ gửi lại từ đầu khi chạm ▶, app vẫn chống trùng.`);
+  renderQueue();
+}
 async function processQueue(force) {
-  if (state.processing) { renderQueue(); return; }
+  if (state.processing) { state.queueRerun = true; renderQueue(); return; }
   if (!navigator.onLine) { state.sendState = 'offline'; renderQueue(); return; }
   const all = (await queueAllMerged().catch(() => []))
     .filter(it => !isPendingDelete('queue', it.id));
@@ -1364,7 +1582,7 @@ async function processQueue(force) {
   if (!stopAll) {
     for (const item of items) {
       // Mục đang chờ xoá (đếm ngược hoàn tác) không được gửi lên Drive.
-      if (isPendingDelete('queue', item.id)) continue;
+      if (isPendingDelete('queue', item.id) || isQueuePaused(item)) continue;
       if (!navigator.onLine) {
         state.sendState = 'offline';
         toast('Mất mạng. File vẫn nằm trong hàng chờ, có mạng app tự gửi tiếp.'); break;
@@ -1410,6 +1628,17 @@ async function processQueue(force) {
           if (bp) { state.sendBytesDone = bp.loaded; state.sendBytesTotal = bp.total; }
         }
       } catch (err) {
+        if (err && err.code === 'paused') {
+          if (isQueuePaused(item)) {
+            item.status = 'paused'; item.error = ''; item.nextRetryAt = 0;
+          } else {
+            item.status = 'waiting'; item.error = ''; item.nextRetryAt = 0;
+            state.queueRerun = true;
+          }
+          await persistUploadState(item).catch(() => {});
+          renderQueue();
+          continue;
+        }
         item.attempts = (item.attempts || 0) + 1;
         item.nextRetryAt = Date.now() + backoffMs(item.attempts);
         item.status = 'error'; item.error = err.message;
@@ -1429,6 +1658,10 @@ async function processQueue(force) {
   updateFxMode();
   const remaining = await queueAllMerged().catch(() => []);
   scheduleRetryTimer(remaining);
+  const shouldRerun = Boolean(state.queueRerun && navigator.onLine &&
+    state.token && state.tokenExp > Date.now() + 60000 &&
+    selectQueueItems(remaining.filter(it => !isPendingDelete('queue', it.id)), Date.now(), false).length);
+  state.queueRerun = false;
   if (!remaining.length && state.sendState === 'sending') state.sendState = '';
   renderQueue();
   if (state.sendDone > 0 && !remaining.length) {
@@ -1438,6 +1671,7 @@ async function processQueue(force) {
     toast(`Đã gửi ${state.sendDone} mục. Còn ${remaining.length} mục trong hàng chờ, app sẽ tự thử lại.`, 5000);
   }
   state.sendDone = 0; state.sendTotal = 0;
+  if (shouldRerun) processQueue(false);
 }
 // ---------- Giao diện ----------
 let authExpiryTimer = null;
@@ -1674,6 +1908,15 @@ async function loadLightboxDriveMedia(it, driveId) {
   if (!media) return;
   const seq = ++lightboxLoadSeq;
   const total = Number(it.size) || 0;
+  const showWait = Boolean(it.isVideo || total > 5 * 1024 * 1024);
+  if (showWait) {
+    showBusy({ text: it.isVideo
+      ? 'Đang chuẩn bị video nặng… Đừng tắt app, xong em mở ngay.'
+      : 'Đang chuẩn bị ảnh lớn… Đừng tắt app, xong em mở ngay.',
+      loaded: 0, total, onCancel: () => closeLightbox(), cancelLabel: 'Đóng hộp xem' });
+    await busyYield();
+    if (seq !== lightboxLoadSeq) { hideBusy(); return; }
+  }
   media.innerHTML =
     `<div class="lightbox-player-status" role="status">` +
     `<div class="vip-load-orb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg></div>` +
@@ -1714,6 +1957,7 @@ async function loadLightboxDriveMedia(it, driveId) {
         if (pctEl) pctEl.textContent = len ? pct + '%' : formatMB(loaded);
         if (detail) detail.textContent = (len ? pct + '% · ' : '') +
           formatMB(loaded) + (len ? ' / ' + formatMB(len) : ' đã tải');
+        if (showWait) updateBusy({ loaded, total: len });
       }
     } else {
       const buf = await res.arrayBuffer();
@@ -1762,6 +2006,7 @@ async function loadLightboxDriveMedia(it, driveId) {
       (authMsg ? ' Đóng hộp này, chạm Đăng nhập ở màn hình chính rồi mở lại video. Mở bằng Safari thì Safari chưa có phiên đăng nhập của app đã cài.' : ''));
   } finally {
     lightboxReader = null;
+    if (showWait) hideBusy();
   }
 }
 function showLightboxMediaError(it, driveId, message) {
@@ -1893,7 +2138,7 @@ function historyThumbHtml(x, idx, matched, small) {
   return `<span class="history-thumb ${small ? 'small ' : ''}state-${st}" aria-hidden="true">` +
     `<span class="history-wait">${historyWaitLabel(st)}</span>` +
     (matched && matched.thumbnailLink
-      ? `<img class="history-thumb-img" data-history-thumb="${idx}" alt="" loading="lazy" hidden>` : '') +
+      ? `<img class="history-thumb-img" data-history-thumb="${idx}" alt="" loading="lazy" decoding="async" hidden>` : '') +
     (x.isVideo ? `<span class="bf-play"></span>${dur ? `<span class="media-duration">${dur}</span>` : ''}` : '') +
     `</span>`;
 }
@@ -2126,7 +2371,7 @@ function renderBuildflow() {
     const d = String(it.date || '').split('-').reverse().join('/');
     return `<button type="button" class="bf-card" data-bf-id="${escapeHtmlPhone(it.id)}">
       <span class="bf-thumb"><span class="history-wait">${it.thumbnailLink ? 'Đang tải ảnh…' : 'Drive chưa có ảnh thu nhỏ'}</span>
-        ${it.thumbnailLink ? `<img class="bf-thumb-img" data-bf-thumb="${escapeHtmlPhone(it.id)}" alt="" loading="lazy" hidden>` : ''}
+        ${it.thumbnailLink ? `<img class="bf-thumb-img" data-bf-thumb="${escapeHtmlPhone(it.id)}" alt="" loading="lazy" decoding="async" hidden>` : ''}
         ${it.isVideo ? '<span class="bf-play" aria-hidden="true"></span>' : ''}
         <span class="bf-badge ${it.received ? 'ok' : 'wait'}">${it.received ? '✓' : 'Chờ máy'}</span>
       </span>
@@ -2266,6 +2511,8 @@ function renderSendPill(items, prog) {
     text = 'Mất mạng · dừng ở ' + prog.pct + '%'; cls = 'offline';
   } else if (photos.length && state.sendState === 'auth') {
     text = 'Hết phiên đăng nhập · dừng ở ' + prog.pct + '%'; cls = 'auth';
+  } else if (photos.length && photos.every(i => isQueuePaused(i))) {
+    text = 'Đã tạm dừng · giữ ' + prog.pct + '%'; cls = 'paused';
   } else if (photos.length && photos.some(i => i.status === 'error')) {
     text = 'Có mục lỗi · đã đạt ' + prog.pct + '% · app sẽ thử lại'; cls = 'error';
   } else if (photos.length && prog.loaded > 0) {
@@ -2275,7 +2522,29 @@ function renderSendPill(items, prog) {
   pill.className = cls;
   if (text) $('send-pill-text').textContent = text;
 }
-async function renderQueue() {
+let renderQueueRunning = false;
+let renderQueueAgain = false;
+let renderQueueTimer = 0;
+let renderQueueLastAt = 0;
+function renderQueue() {
+  // Gộp nhiều yêu cầu vẽ liên tiếp (tiến độ gửi) để không đọc IndexedDB
+  // và dựng lại DOM dồn dập làm giật màn hình.
+  if (renderQueueRunning) { renderQueueAgain = true; return Promise.resolve(); }
+  const wait = Math.max(0, 90 - (Date.now() - renderQueueLastAt));
+  if (wait > 0) {
+    if (!renderQueueTimer) {
+      renderQueueTimer = setTimeout(() => { renderQueueTimer = 0; renderQueue(); }, wait);
+    }
+    return Promise.resolve();
+  }
+  renderQueueRunning = true;
+  renderQueueLastAt = Date.now();
+  return renderQueueNow().catch(() => {}).finally(() => {
+    renderQueueRunning = false;
+    if (renderQueueAgain) { renderQueueAgain = false; renderQueue(); }
+  });
+}
+async function renderQueueNow() {
   const items = (await queueAllMerged().catch(() => []))
     .filter(it => !(isPendingDelete('queue', it.id) && pendingDelete.phase !== 'leaving'));
   const sum = queueSummary(items);
@@ -2302,7 +2571,7 @@ async function renderQueue() {
   // Panel thanh % tổng + vòng %
   const panel = $('send-panel');
   const showPanel = prog.total > 0 && (state.processing || prog.loaded > 0 ||
-    items.some(i => i.status === 'error' || i.status === 'sending') || state.doneRows.length);
+    items.some(i => i.status === 'error' || i.status === 'sending' || isQueuePaused(i)) || state.doneRows.length);
   if (panel) {
     panel.hidden = !showPanel;
     if (showPanel) {
@@ -2336,7 +2605,8 @@ async function renderQueue() {
     const pct = progressPct(loaded, it.size || 0);
     let st = 'Chờ gửi · 0%';
     if (it.kind === 'record') st = it.status === 'sending' ? 'Đang gửi…' : 'Đang chờ';
-    else if (it.status === 'sending') st = pct + '%';
+    else if (isQueuePaused(it)) st = queuePauseLabel(it, pct);
+    else if (it.status === 'sending') st = 'Đang gửi · ' + pct + '%';
     else if (it.status === 'error' && it.nextRetryAt > Date.now()) {
       const t = new Date(it.nextRetryAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       st = `Lỗi · giữ ${pct}% · thử lại ${t}`;
@@ -2346,7 +2616,8 @@ async function renderQueue() {
       ? `${loaded ? formatMB(loaded) + ' / ' : ''}${formatMB(it.size || 0)}${it.isVideo ? ' · video' : ''}`
       : '';
     const barCls = it.status === 'error' ? 'progress error' : 'progress';
-    return `<li data-queue-id="${it.id}" class="swipe-row${isPendingDelete('queue', it.id) ? ' delete-leaving' : '' }"><div class="q-top"><span class="q-label">${escapeHtmlPhone(label)}${it.error ? `<br><small>${escapeHtmlPhone(it.error)}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''} q-pct">${escapeHtmlPhone(st)}</span><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">${trashIcon()}</button></div><div class="${barCls}"><i style="width:${it.kind === 'photo' ? pct : 0}%"></i></div>${mb ? `<div class="q-meta">${mb}</div>` : ''}</li>`;
+    const paused = isQueuePaused(it);
+    return `<li data-queue-id="${it.id}" class="swipe-row${paused ? ' is-paused' : ''}${isPendingDelete('queue', it.id) ? ' delete-leaving' : '' }"><div class="q-top"><span class="q-label">${escapeHtmlPhone(label)}${it.error && !paused ? `<br><small>${escapeHtmlPhone(it.error)}</small>` : ''}</span><span class="st${it.status === 'error' ? ' err' : ''} q-pct">${escapeHtmlPhone(st)}</span><span class="q-actions"><button type="button" class="queue-pause${paused ? ' is-paused' : ''}" data-id="${it.id}" aria-label="${paused ? 'Gửi tiếp mục này' : 'Tạm dừng gửi mục này'}" aria-pressed="${paused}">${paused ? '▶' : 'Ⅱ'}</button><button type="button" class="queue-del" data-id="${it.id}" aria-label="Xoá mục chờ">${trashIcon()}</button></span></div><div class="${barCls}"><i style="width:${it.kind === 'photo' ? pct : 0}%"></i></div>${mb ? `<div class="q-meta">${mb}${paused ? ' · chạm ▶ để gửi tiếp' : ''}</div>` : ''}</li>`;
   }).join('');
   const empty = $('queue-empty');
   if (empty) {
@@ -2457,15 +2728,28 @@ function renderStaged() {
     .find(c => c.id === $('category-select').value);
   $('staging-list').innerHTML = state.staged.map(it => `
     <div class="staged ${it.selected ? 'selected' : 'unselected'}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}" role="button" tabindex="0" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại trong nháp. Chạm để chọn'}">
-      ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip"><span class="vid-play" aria-hidden="true"></span>${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="">`}
+      ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip"><span class="vid-play" aria-hidden="true"></span>${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="" loading="lazy" decoding="async">`}
       <button type="button" class="pick" data-id="${it.id}" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại. Chạm để chọn'}">${it.selected ? '✓' : ''}</button>
       <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || (defCat ? defCat.name : '')].filter(Boolean).join(' · '))}</span>
     </div>`).join('');
 }
 async function addPhotos(files, opts) {
+  const list = Array.from(files || []);
+  const totalBytes = list.reduce((sum, f) => sum + (f.size || 0), 0);
+  if (!opts || !opts.__busyShown) {
+    if (isHeavyWork(list.length, totalBytes)) {
+      return withBusy({ text: list.some(f => (f.type || '').startsWith('video/'))
+        ? 'Đang chuẩn bị video nặng… Đừng tắt app, xong em mở ngay.'
+        : 'Đang chuẩn bị nhiều ảnh… Đừng tắt app, xong em mở ngay.',
+        loaded: 0, total: totalBytes },
+        (update) => addPhotos(list, Object.assign({}, opts, {
+          __busyShown: true, __busyUpdate: update, __busyTotal: totalBytes })));
+    }
+  }
   // Chụp/chọn đưa vào khu sắp gửi VÀ ghi nháp bền ngay xuống máy:
   // đóng app/hết pin/mở lại vẫn còn nguyên, chưa cần bấm Gửi.
   const o = opts || {};
+  let busyDoneBytes = 0;
   const proj = selectedProject();
   const cat = categoriesOf(proj ? proj.code : '')
     .find(c => c.id === $('category-select').value);
@@ -2512,6 +2796,9 @@ async function addPhotos(files, opts) {
       toast(`Không lưu được nháp ${name} vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Đừng đóng app, hãy bấm Gửi ngay.`, 10000);
     }
     added += 1;
+    busyDoneBytes += file.size || 0;
+    if (o.__busyUpdate) o.__busyUpdate({ loaded: busyDoneBytes, total: o.__busyTotal || totalBytes });
+    if (added % 3 === 0) await busyYield();
   }
   if (added && !draftFailures && !o.quiet) {
     toast(`Đã lưu nháp ${state.staged.length} mục trong máy. Mục đã chọn sẽ gửi, mục chưa chọn giữ lại trong nháp.`);
@@ -2661,7 +2948,7 @@ function currentSendContext() {
 function sendConfirmThumb(it) {
   const media = it.isVideo
     ? `<video src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="send-confirm-play" aria-hidden="true"></span>`
-    : `<img src="${it.previewUrl}" alt="">`;
+    : `<img src="${it.previewUrl}" alt="" loading="lazy" decoding="async">`;
   return `<span class="send-confirm-thumb">${media}</span>`;
 }
 function sendConfirmGroupHtml(g) {
@@ -2777,8 +3064,14 @@ function sendStaged() {
   openSendConfirm();
 }
 let sendStagedExecuting = false;
-async function executeSendStaged(groups) {
+async function executeSendStaged(groups, busyShown) {
   if (sendStagedExecuting) return;
+  const sendSummary0 = sendConfirmSummary(groups);
+  if (!busyShown && isHeavyWork(sendSummary0.validCount, sendSummary0.validSize)) {
+    return withBusy({ text: 'Đang chuẩn bị file nặng để gửi… Đừng tắt app, xong em mở ngay.',
+      loaded: 0, total: sendSummary0.validSize },
+      () => executeSendStaged(groups, true));
+  }
   sendStagedExecuting = true;
   try {
     const summary = sendConfirmSummary(groups);
@@ -2885,8 +3178,9 @@ function audioConstraintsForMode(mode) {
 function audioBitrateForMode(mode) {
   return AUDIO_MODES[normalizeAudioMode(mode)].audioBitsPerSecond;
 }
-function recorderOptionsForMode(mime, mode, hasAudio) {
-  const opts = { videoBitsPerSecond: 8000000 };
+function recorderOptionsForMode(mime, mode, hasAudio, quality) {
+  const q = VIDEO_QUALITIES[normalizeVideoQuality(quality || videoQuality)];
+  const opts = { videoBitsPerSecond: q.videoBitsPerSecond };
   if (mime) opts.mimeType = mime;
   const bitrate = audioBitrateForMode(mode);
   if (hasAudio && bitrate) opts.audioBitsPerSecond = bitrate;
@@ -2931,6 +3225,32 @@ function bindAudioMode() {
     btn.addEventListener('click', () => setAudioMode(btn.dataset.audioMode));
   });
 }
+function renderVideoQuality() {
+  document.querySelectorAll('[data-video-quality]').forEach(btn => {
+    const active = btn.dataset.videoQuality === videoQuality;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+  const desc = $('video-quality-desc');
+  if (desc) desc.textContent = VIDEO_QUALITIES[videoQuality].desc;
+  const sub = document.querySelector('.capture-video .capture-action-sub');
+  if (sub && !isRecordingNow()) {
+    sub.textContent = VIDEO_QUALITIES[videoQuality].label + ' · hiện dung lượng';
+  }
+  const btn = $('record-btn');
+  if (btn) btn.setAttribute('aria-label', 'Quay video ' + VIDEO_QUALITIES[videoQuality].label);
+}
+function setVideoQuality(q) {
+  videoQuality = normalizeVideoQuality(q);
+  try { localStorage.setItem(VIDEO_QUALITY_KEY, videoQuality); } catch (_) {}
+  renderVideoQuality();
+}
+function bindVideoQuality() {
+  renderVideoQuality();
+  document.querySelectorAll('[data-video-quality]').forEach(btn => {
+    btn.addEventListener('click', () => setVideoQuality(btn.dataset.videoQuality));
+  });
+}
 // Quay video ngay trong app, khóa độ phân giải 1080p (1920x1080).
 // Máy/trình duyệt không hỗ trợ quay trong app thì mở máy quay gốc của iPhone.
 // Mỗi chunk 1 giây được ghi ngay xuống IndexedDB: app bị đóng/hết pin giữa
@@ -2946,7 +3266,7 @@ async function openRecorder() {
 }
 function closeRecorderUI() {
   const lensSub = document.querySelector('.capture-video .capture-action-sub');
-  if (lensSub) lensSub.textContent = '1080p · hiện dung lượng';
+  if (lensSub) lensSub.textContent = VIDEO_QUALITIES[videoQuality].label + ' · hiện dung lượng';
   if (recTimer) { clearInterval(recTimer); recTimer = null; }
   $('recorder').hidden = true;
   $('recorder').classList.remove('recording');
@@ -3086,7 +3406,7 @@ async function toggleRecording() {
     toast(`Không lưu được phiên quay vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Video vẫn quay được nhưng đóng app giữa chừng có thể mất.`, 10000);
   }
   recRecorder = new MediaRecorder(recStream,
-    recorderOptionsForMode(mime, audioMode, recStream.getAudioTracks().length > 0));
+    recorderOptionsForMode(mime, audioMode, recStream.getAudioTracks().length > 0, videoQuality));
   const session = recSession;
   recRecorder.ondataavailable = (e) => {
     if (!e.data || !e.data.size) return;
@@ -3158,6 +3478,7 @@ async function toggleRecording() {
 // thư viện. HDR/chế độ đêm không có trong getUserMedia nên giữ nút HDR
 // kín đáo ở góc trên phải.
 let camStream = null, camTrack = null, camBusy = false, camOpening = false;
+let camStreamKey = '', camKeepTimer = null;
 let camSessionIds = [], camFlashOn = false, camMode = 'photo';
 let camExposureTimer = null, camSuppressFocusUntil = 0;
 function camSessionItems() {
@@ -3179,7 +3500,8 @@ function updateCamHeader() {
   const cat = categoriesOf(proj ? proj.code : '')
     .find(c => c.id === $('category-select').value);
   const n = camSessionItems().length;
-  const modeText = camMode === 'video' ? 'Video 1080p' : `Ảnh${n ? ` · ${n} ảnh` : ''}`;
+  const actualQ = actualVideoQualityLabel(lastVideoSettings);
+  const modeText = camMode === 'video' ? 'Video ' + (actualQ || VIDEO_QUALITIES[videoQuality].label) : `Ảnh${n ? ` · ${n} ảnh` : ''}`;
   const projectEl = $('cam-project');
   if (projectEl) {
     // Một viên gọn trên camera: mã dự án + hạng mục + chế độ/số ảnh.
@@ -3205,9 +3527,17 @@ function renderCamStrip() {
     : '<div class="cam-thumb cam-thumb-empty" aria-hidden="true"></div>';
   updateCamHeader();
 }
+function camKeyFor(mode) {
+  return mode === 'video' ? `video|${videoQuality}|${audioMode}` : 'photo';
+}
+function camStreamAlive() {
+  return Boolean(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'));
+}
 function stopCameraStream() {
+  if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); }
-  camStream = null; camTrack = null; camFlashOn = false;
+  camStream = null; camTrack = null; camStreamKey = ''; camFlashOn = false;
+  lastVideoSettings = null;
   if (camExposureTimer) { clearTimeout(camExposureTimer); camExposureTimer = null; }
   const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
   const flash = $('cam-flash');
@@ -3217,15 +3547,27 @@ function stopCameraStream() {
   document.body.classList.remove('camera-open');
   updateFxMode();
 }
+function keepCameraSessionBriefly() {
+  // Giữ phiên 90 giây để mở lại cùng chế độ không xin quyền lại.
+  // Đèn camera iPhone vẫn báo trung thực; hết giờ/ẩn app/đóng hẳn là tắt.
+  if (!camStreamAlive()) { stopCameraStream(); return; }
+  if (camKeepTimer) clearTimeout(camKeepTimer);
+  const v = $('cam-preview');
+  if (v) v.srcObject = null;
+  document.body.classList.remove('camera-open');
+  camKeepTimer = setTimeout(() => { camKeepTimer = null; stopCameraStream(); }, 90000);
+  updateFxMode();
+}
 function isRecordingNow() {
   return Boolean(recRecorder && recRecorder.state === 'recording');
 }
-function closeCamera() {
+function closeCamera(keepSession) {
   if (isRecordingNow() || recStopping) {
     toast('Đang quay video. Bấm nút vuông Dừng & lưu trước, hoặc Huỷ quay nếu bỏ đoạn này.');
     return;
   }
-  stopCameraStream();
+  if (keepSession === false) stopCameraStream();
+  else keepCameraSessionBriefly();
   $('camera').hidden = true;
   const n = camSessionItems().length;
   renderStaged();
@@ -3238,26 +3580,59 @@ function showCamError(msg) {
   setCamSaved('');
 }
 async function startCamStream(mode) {
+  document.body.classList.add('camera-open');
+  const wantedKey = camKeyFor(mode);
+  if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
+  if (camStreamAlive() && camStreamKey === wantedKey) {
+    camTrack = camStream.getVideoTracks()[0] || null;
+    lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
+    $('cam-preview').srcObject = camStream;
+    updateCamHeader();
+    updateFxMode();
+    return;
+  }
   stopCameraStream();
   document.body.classList.add('camera-open');
-  const videoConstraints = mode === 'video'
-    ? { facingMode: 'environment', width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 } }
-    : { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 } };
   if (mode === 'video') {
-    // Chỉ khi sang Video mới xin micro theo chế độ chọn ở màn hình chính.
-    const got = await requestCamStream(
-      c => navigator.mediaDevices.getUserMedia(c), videoConstraints, audioMode);
-    camStream = got.stream;
-    lastAudioSettings = got.settings;
-    if (got.fellBack) {
-      toast('iPhone không nhận chế độ âm thanh đã chọn, app dùng micro mặc định để vẫn quay được.', 8000);
+    let lastErr = null;
+    for (const q of qualityFallbackOrder(videoQuality)) {
+      try {
+        const got = await requestCamStream(
+          c => navigator.mediaDevices.getUserMedia(c),
+          videoConstraintsForQuality(q), audioMode);
+        camStream = got.stream;
+        lastAudioSettings = got.settings;
+        if (got.fellBack) {
+          toast('iPhone không nhận chế độ âm thanh đã chọn, app dùng micro mặc định để vẫn quay được.', 8000);
+        }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) throw err;
+        // Mức cao không được cấp thì hạ dần, không ghi giả chất lượng.
+      }
     }
+    if (!camStream) throw lastErr || new Error('không mở được camera quay video');
   } else {
-    // Chế độ ảnh không xin quyền micro.
+    const videoConstraints = { facingMode: { ideal: 'environment' },
+      width: { ideal: 4032 }, height: { ideal: 3024 } };
     camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
     lastAudioSettings = null;
   }
+  camStreamKey = wantedKey;
   camTrack = camStream.getVideoTracks()[0] || null;
+  if (camTrack) {
+    lastVideoSettings = camTrack.getSettings ? camTrack.getSettings() : null;
+    camTrack.onended = () => { if (camStreamKey === wantedKey) stopCameraStream(); };
+    if (mode === 'video') {
+      const actual = actualVideoQualityLabel(lastVideoSettings);
+      const wanted = VIDEO_QUALITIES[videoQuality].label;
+      if (actual && videoQualityRank(actual) < videoQualityRank(wanted)) {
+        toast(`iPhone cấp ${actual} thay vì ${wanted} đã chọn. App quay đúng mức thật ${actual}.`, 9000);
+      }
+    }
+  }
   $('cam-preview').srcObject = camStream;
   try {
     const caps = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : {};
@@ -3288,6 +3663,7 @@ async function startCamStream(mode) {
     $('cam-zoom').hidden = true; $('cam-zoom').innerHTML = ''; $('cam-flash').hidden = true;
     const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
   }
+  updateCamHeader();
   updateFxMode();
 }
 function setCamModeUI(mode) {
@@ -3596,6 +3972,8 @@ async function deleteQueueWithUndo(id, sourceEl) {
     kind: 'queue', ids: [id], phase: 'leaving',
     commit: async () => {
       entry.phase = 'pending';
+      pausedQueueIds.delete(id);
+      abortActiveUpload(id);
       await queueDelete(id).catch(() => {});
       renderQueue();
     },
@@ -3650,6 +4028,7 @@ function flyThumbToStrip(item) {
 
 function bindCamera() {
   bindAudioMode();
+  bindVideoQuality();
   bindSendConfirm();
   $('capture-btn').addEventListener('click', () => openCamera('photo'));
   $('cam-shutter').addEventListener('click', () => {
@@ -3667,10 +4046,10 @@ function bindCamera() {
       toast('Đang quay video. Bấm nút vuông Dừng & lưu trước đã anh.');
       return;
     }
-    closeCamera(); $('camera-input').click();
+    closeCamera(false); $('camera-input').click();
   });
-  $('cam-fallback-native').addEventListener('click', () => { closeCamera(); $('camera-input').click(); });
-  $('cam-fallback-gallery').addEventListener('click', () => { closeCamera(); $('gallery-input').click(); });
+  $('cam-fallback-native').addEventListener('click', () => { closeCamera(false); $('camera-input').click(); });
+  $('cam-fallback-gallery').addEventListener('click', () => { closeCamera(false); $('gallery-input').click(); });
   $('cam-strip').addEventListener('click', async (e) => {
     const del = e.target.closest('.cam-thumb-del');
     if (del) {
@@ -4104,16 +4483,24 @@ function bind() {
     if (document.visibilityState === 'visible') resumeAutoSync();
     else {
       flushRecordingChunk();
-      if (!$('camera').hidden && !isRecordingNow()) closeCamera();
+      if (!isRecordingNow()) {
+        if (!$('camera').hidden) closeCamera(false);
+        else stopCameraStream();
+      }
     }
   });
   window.addEventListener('pagehide', () => {
     flushRecordingChunk();
-    if (!$('camera').hidden && !isRecordingNow()) closeCamera();
+    if (!isRecordingNow()) {
+      if (!$('camera').hidden) closeCamera(false);
+      else stopCameraStream();
+    }
   });
   window.addEventListener('pageshow', () => { resumeAutoSync(); });
   $('delete-undo').addEventListener('click', () => { deleteUndoManager.undo().catch(() => {}); });
   $('queue-list').addEventListener('click', async (e) => {
+    const pauseBtn = e.target.closest('.queue-pause');
+    if (pauseBtn) { await toggleQueuePause(pauseBtn.dataset.id); return; }
     const btn = e.target.closest('.queue-del');
     if (!btn) return;
     await deleteQueueWithUndo(btn.dataset.id);
@@ -4192,6 +4579,7 @@ async function init() {
   loadToken();
   loadCatalogCache();
   bind();
+  bindFrameLockAndPerf();
   bindThemeToggle();
   setTab('capture');
   updateFxMode();
@@ -4234,6 +4622,10 @@ if (typeof module !== 'undefined') module.exports = {
   AUDIO_MODES, AUDIO_MODE_KEY, normalizeAudioMode, readAudioMode,
   audioConstraintsForMode, audioBitrateForMode, recorderOptionsForMode,
   requestCamStream,
+  VIDEO_QUALITIES, VIDEO_QUALITY_KEY, normalizeVideoQuality, readVideoQuality,
+  videoConstraintsForQuality, actualVideoQualityLabel, videoQualityRank,
+  qualityFallbackOrder, isQueuePaused, queuePauseLabel, pausedUploadError,
+  isHeavyWork, showBusy, updateBusy, hideBusy, withBusy, busyYield,
   buildflowReceipt, buildflowDisplayPath, normalizeBuildflowItems,
   buildflowFilterOptions, filterBuildflowItems, buildflowThumbUrl,
   buildflowListUrl,

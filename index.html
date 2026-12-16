@@ -26,7 +26,7 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Hiện trường PRO">
-<link rel="stylesheet" href="style.css?v=31">
+<link rel="stylesheet" href="style.css?v=38">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -305,9 +305,9 @@ if(m)m.content=t==='dark'?'#0b1020':'#eef2f5';}catch(e){document.documentElement
       <button id="busy-cancel" type="button" hidden>Đóng hộp xem</button>
     </div>
   </div>
-  <div id="send-success" hidden><div id="success-ring">✓</div><p>Đã gửi xong ✓</p></div>
+  <div id="send-success" hidden role="status"><div class="success-card"><div id="success-ring">✓</div><p class="success-pill">Đã gửi xong</p><p id="success-count" class="success-count" hidden></p></div></div>
   <div id="confetti" aria-hidden="true"></div>
 </main>
-<script src="app.js?v=37"></script>
+<script src="app.js?v=38"></script>
 </body>
 </html>

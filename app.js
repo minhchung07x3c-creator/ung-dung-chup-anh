@@ -67,10 +67,37 @@ function toast(msg, keepMs, action) {
   [...stack.children].forEach(el => { if (el.dataset.msg === msg) el.remove(); });
   while (stack.children.length >= 3) stack.firstChild.remove();
   const el = document.createElement('div');
-  el.className = 'toast-item'; el.dataset.msg = msg;
-  const text = document.createElement('span');
-  text.textContent = msg;
-  el.appendChild(text);
+  // Phân loại để icon màu đúng ý: xanh thành công, cam cảnh báo/lỗi,
+  // xanh dương thông tin. Nội dung chữ giữ nguyên.
+  const kind = /^Đã gửi xong/.test(msg) ? 'ok'
+    : /chưa|không|hỏng|lỗi|mất mạng|hết hạn|vượt quá|bỏ qua|đừng|hãy|thất bại|cảnh báo/i.test(msg) ? 'warn'
+    : /thành công|đã khôi phục|đã tạo|đã lưu|đã đổi/i.test(msg) ? 'ok' : 'info';
+  el.className = 'toast-item is-' + kind; el.dataset.msg = msg;
+  const icon = document.createElement('span');
+  icon.className = 'toast-icon'; icon.setAttribute('aria-hidden', 'true');
+  icon.innerHTML = kind === 'ok'
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 12.5 5 5 10-11"/></svg>'
+    : kind === 'warn'
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 8v5M12 16.5v.5"/><path d="M10.3 3.9 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.5"/></svg>';
+  el.appendChild(icon);
+  // Tách tiêu đề đậm + dòng phụ nhẹ ở dấu chấm/✓ đầu tiên nếu tiêu đề ngắn.
+  const body = document.createElement('span');
+  body.className = 'toast-body';
+  const splitAt = msg.search(/\.\s|\s✓\s/);
+  const title = document.createElement('span');
+  title.className = 'toast-title';
+  if (splitAt > 0 && splitAt <= 60) {
+    title.textContent = msg.slice(0, splitAt).replace(/\s*✓$/, '');
+    const desc = document.createElement('span');
+    desc.className = 'toast-desc';
+    desc.textContent = msg.slice(splitAt).replace(/^[.\s✓]+/, '');
+    body.appendChild(title); body.appendChild(desc);
+  } else {
+    title.textContent = msg;
+    body.appendChild(title);
+  }
+  el.appendChild(body);
   let timer = 0;
   const dismiss = () => { if (timer) clearTimeout(timer); el.remove(); };
   if (action && action.label && typeof action.fn === 'function') {
@@ -79,6 +106,12 @@ function toast(msg, keepMs, action) {
     btn.addEventListener('click', () => { dismiss(); action.fn(); });
     el.appendChild(btn);
   }
+  const bar = document.createElement('span');
+  bar.className = 'toast-bar'; bar.setAttribute('aria-hidden', 'true');
+  const barFill = document.createElement('i');
+  barFill.style.animationDuration = (keepMs || 6000) + 'ms';
+  bar.appendChild(barFill);
+  el.appendChild(bar);
   stack.appendChild(el);
   timer = setTimeout(dismiss, keepMs || 6000);
   return dismiss;
@@ -572,6 +605,17 @@ function showBusy(opts) {
   if (cancel) {
     cancel.hidden = !busyCancelAction;
     cancel.textContent = o.cancelLabel || 'Đóng hộp xem';
+  }
+  const countEl = $('success-count');
+  if (countEl) {
+    if (doneCount > 0) {
+      countEl.innerHTML = '';
+      countEl.appendChild(document.createTextNode(doneCount + ' mục '));
+      const sub = document.createElement('span');
+      sub.textContent = '· Laptop sẽ tự đồng bộ về';
+      countEl.appendChild(sub);
+      countEl.hidden = false;
+    } else countEl.hidden = true;
   }
   box.hidden = false;
   updateBusy(o, true);
@@ -1068,7 +1112,7 @@ function setTab(name) {
   if (state.tab === 'queue') renderQueue();
   if (state.tab === 'buildflow' && !state.bfLoaded && !state.bfLoading) loadBuildflow(false);
 }
-function celebrateSendDone() {
+function celebrateSendDone(doneCount) {
   const box = $('send-success'); const confetti = $('confetti');
   if (!box) return;
   let reduced = false;
@@ -1076,8 +1120,8 @@ function celebrateSendDone() {
   box.hidden = false;
   if (confetti && !reduced) {
     confetti.innerHTML = '';
-    const colors = ['#f59e0b', '#38bdf8', '#e879f9', '#34d399', '#f87171'];
-    for (let i = 0; i < 36; i++) {
+    const colors = ['#fcd34d', '#7dd3fc', '#c4b5fd', '#86efac', '#fda4af'];
+    for (let i = 0; i < 28; i++) {
       const piece = document.createElement('span');
       piece.className = 'confetti-piece';
       piece.style.left = (Math.random() * 100) + '%';
@@ -2126,7 +2170,7 @@ async function processQueue(force) {
   renderQueue();
   if (doneCount > 0 && !remaining.length) {
     toast(`Đã gửi xong ${doneCount} mục ✓ Laptop sẽ tự đồng bộ về.`, 5000);
-    celebrateSendDone();
+    celebrateSendDone(doneCount);
   } else if (doneCount > 0) {
     toast(`Đã gửi ${doneCount} mục. Còn ${remaining.length} mục trong hàng chờ, app sẽ tự thử lại.`, 5000);
   }

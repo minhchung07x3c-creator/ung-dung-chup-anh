@@ -1157,7 +1157,7 @@ async function requestTokenViaWorkerRetry() {
   }
   throw lastErr || new Error('Đăng nhập chưa xong.');
 }
-async function sha256Hex(text) {
+async function sha256TextHex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -1170,7 +1170,7 @@ function requestTokenViaWorker(interactive) {
     if (!validDeviceKey(key)) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
     if (interactive) {
       try { localStorage.setItem('bfph-auth-pending', String(Date.now())); } catch (_) {}
-      const deviceHash = await sha256Hex(key);
+      const deviceHash = await sha256TextHex(key);
       location.href = worker + '/auth/start?device=' + encodeURIComponent(deviceHash);
       return new Promise(() => {}); // trang sắp chuyển đi
     }

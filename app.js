@@ -1081,15 +1081,42 @@ function deviceIdentity() {
     id = localStorage.getItem('bfph-device-id') || '';
     secret = localStorage.getItem('bfph-device-secret') || '';
     if (!id || !secret) {
+      // Dự phòng cookie cùng địa chỉ app: iPhone có thể tách vùng lưu trữ
+      // khi chuyển qua trang Google rồi quay lại.
+      const m = document.cookie.match(/(?:^|;\s*)bfph-device=([^;]*)/);
+      if (m) {
+        const saved = JSON.parse(decodeURIComponent(m[1]));
+        id = saved.id || ''; secret = saved.secret || '';
+      }
+    }
+    if (!id || !secret) {
       id = uid();
       const bytes = new Uint8Array(32);
       crypto.getRandomValues(bytes);
       secret = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
-      localStorage.setItem('bfph-device-id', id);
-      localStorage.setItem('bfph-device-secret', secret);
     }
+    localStorage.setItem('bfph-device-id', id);
+    localStorage.setItem('bfph-device-secret', secret);
+    const dir = location.pathname.replace(/[^/]*$/, '') || '/';
+    document.cookie = 'bfph-device=' +
+      encodeURIComponent(JSON.stringify({ id, secret })) +
+      '; Max-Age=31536000; Path=' + dir + '; SameSite=Lax' +
+      (location.protocol === 'https:' ? '; Secure' : '');
   } catch (_) {}
   return { id, secret };
+}
+async function requestTokenViaWorkerRetry() {
+  // Worker vừa ghi chìa khóa vào KV, bản ghi cần ít chục giây mới thấy
+  // được ở mọi nơi. Vừa quay về từ Google thì thử lại thay vì báo lỗi ngay.
+  let lastErr = null;
+  for (let attempt = 0; attempt < 15; attempt++) {
+    try { return await requestTokenViaWorker(false); }
+    catch (err) {
+      lastErr = err;
+      if (attempt < 14) await new Promise(r => setTimeout(r, 4000));
+    }
+  }
+  throw lastErr || new Error('Đăng nhập chưa xong.');
 }
 async function sha256Hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -5032,7 +5059,9 @@ async function init() {
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();
   if (state.config.workerUrl && (state.authJustOk || !isLoggedIn())) {
     // Vừa quay về từ Google hoặc vé đã hết: xin vé mới lặng lẽ qua Worker.
-    requestTokenViaWorker(false).then(() => {
+    if (state.authJustOk) toast('Bro chờ chút nhé, đang hoàn tất đăng nhập...', 9000);
+    (state.authJustOk ? requestTokenViaWorkerRetry() : requestTokenViaWorker(false)).then(() => {
+      if (state.authJustOk) toast('Đăng nhập bền lâu thành công.', 6000);
       renderAuth(); refreshCatalog(false); processQueue();
     }).catch(() => { if (state.authJustOk) toast('Đăng nhập chưa xong, chạm Đăng nhập lại giúp em.', 9000); renderAuth(); });
   }

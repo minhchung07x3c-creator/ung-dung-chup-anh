@@ -63,9 +63,11 @@ function toast(msg, keepMs, action) {
   if (live) live.textContent = msg || '';
   const stack = $('toast-stack');
   if (!stack || !msg) return;
+  // Không xếp trùng một thông báo (hộp chờ đăng nhập từng hiện hai cái).
+  [...stack.children].forEach(el => { if (el.dataset.msg === msg) el.remove(); });
   while (stack.children.length >= 3) stack.firstChild.remove();
   const el = document.createElement('div');
-  el.className = 'toast-item';
+  el.className = 'toast-item'; el.dataset.msg = msg;
   const text = document.createElement('span');
   text.textContent = msg;
   el.appendChild(text);
@@ -264,10 +266,10 @@ let idbPromise = null;
 function idb() {
   if (idbPromise) return idbPromise;
   idbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open('bf-photos-queue', 3);
+    const req = indexedDB.open('bf-photos-queue', 4);
     req.onupgradeneeded = () => {
       const db = req.result;
-      for (const store of ['items', 'drafts', 'draftMeta', 'recordings', 'recChunks', 'uploads', 'queueData']) {
+      for (const store of ['items', 'drafts', 'draftMeta', 'recordings', 'recChunks', 'uploads', 'queueData', 'meta']) {
         if (!db.objectStoreNames.contains(store)) db.createObjectStore(store, { keyPath: 'id' });
       }
     };
@@ -1075,45 +1077,80 @@ function loadToken() {
 
 // ---------- Đăng nhập bền lâu qua máy chủ trung gian (Cloudflare Worker) ----------
 // Điện thoại giữ một bí mật riêng; Worker giữ chìa khóa dài hạn của Google.
-function deviceIdentity() {
-  let id = '', secret = '';
+let cachedDeviceIdentity = null;
+function validDevicePair(id, secret) {
+  return /^[A-Za-z0-9-]{8,80}$/.test(id || '') && typeof secret === 'string' && secret.length >= 32;
+}
+function persistDeviceIdentity(id, secret) {
   try {
-    id = localStorage.getItem('bfph-device-id') || '';
-    secret = localStorage.getItem('bfph-device-secret') || '';
-    if (!id || !secret) {
-      // Dự phòng cookie cùng địa chỉ app: iPhone có thể tách vùng lưu trữ
-      // khi chuyển qua trang Google rồi quay lại.
-      const m = document.cookie.match(/(?:^|;\s*)bfph-device=([^;]*)/);
-      if (m) {
-        const saved = JSON.parse(decodeURIComponent(m[1]));
-        id = saved.id || ''; secret = saved.secret || '';
-      }
-    }
-    if (!id || !secret) {
-      id = uid();
-      const bytes = new Uint8Array(32);
-      crypto.getRandomValues(bytes);
-      secret = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
-    }
     localStorage.setItem('bfph-device-id', id);
     localStorage.setItem('bfph-device-secret', secret);
+  } catch (_) {}
+  try {
     const dir = location.pathname.replace(/[^/]*$/, '') || '/';
     document.cookie = 'bfph-device=' +
       encodeURIComponent(JSON.stringify({ id, secret })) +
       '; Max-Age=31536000; Path=' + dir + '; SameSite=Lax' +
       (location.protocol === 'https:' ? '; Secure' : '');
   } catch (_) {}
-  return { id, secret };
+  // Bản bền nhất trong IndexedDB của app: localStorage/cookie bị iPhone
+  // dọn hoặc tách vùng cũng không sinh mã máy mới làm lệch chìa khóa Worker.
+  idbPut('meta', { id: 'device-identity', deviceId: id, secret }).catch(() => {});
+}
+function deviceIdentity() {
+  if (cachedDeviceIdentity) return cachedDeviceIdentity;
+  let id = '', secret = '';
+  try {
+    id = localStorage.getItem('bfph-device-id') || '';
+    secret = localStorage.getItem('bfph-device-secret') || '';
+  } catch (_) {}
+  if (!validDevicePair(id, secret)) {
+    // Chỉ nhận cặp đầy đủ từ cookie, không lấy nửa này ghép nửa kia.
+    try {
+      const m = document.cookie.match(/(?:^|;\s*)bfph-device=([^;]*)/);
+      if (m) {
+        const saved = JSON.parse(decodeURIComponent(m[1]));
+        if (validDevicePair(saved.id, saved.secret)) { id = saved.id; secret = saved.secret; }
+      }
+    } catch (_) {}
+  }
+  if (!validDevicePair(id, secret)) {
+    id = uid();
+    const bytes = new Uint8Array(32);
+    crypto.getRandomValues(bytes);
+    secret = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  cachedDeviceIdentity = { id, secret };
+  persistDeviceIdentity(id, secret);
+  return cachedDeviceIdentity;
+}
+let deviceIdentityReady = null;
+function ensureDeviceIdentity() {
+  if (deviceIdentityReady) return deviceIdentityReady;
+  deviceIdentityReady = (async () => {
+    try {
+      const row = await idbGet('meta', 'device-identity');
+      if (row && validDevicePair(row.deviceId, row.secret)) {
+        cachedDeviceIdentity = { id: row.deviceId, secret: row.secret };
+        persistDeviceIdentity(row.deviceId, row.secret);
+        return cachedDeviceIdentity;
+      }
+    } catch (_) {}
+    return deviceIdentity();
+  })();
+  return deviceIdentityReady;
 }
 async function requestTokenViaWorkerRetry() {
   // Worker vừa ghi chìa khóa vào KV, bản ghi cần ít chục giây mới thấy
-  // được ở mọi nơi. Vừa quay về từ Google thì thử lại thay vì báo lỗi ngay.
+  // được ở mọi nơi. Chỉ thử lại lỗi 401/mạng, lỗi khác báo ngay nguyên văn.
   let lastErr = null;
   for (let attempt = 0; attempt < 15; attempt++) {
     try { return await requestTokenViaWorker(false); }
     catch (err) {
       lastErr = err;
-      if (attempt < 14) await new Promise(r => setTimeout(r, 4000));
+      const retryable = !err.status || err.status === 401 || err.status >= 500;
+      if (!retryable || attempt >= 14) throw err;
+      await new Promise(r => setTimeout(r, 4000));
     }
   }
   throw lastErr || new Error('Đăng nhập chưa xong.');
@@ -1122,57 +1159,79 @@ async function sha256Hex(text) {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
-async function requestTokenViaWorker(interactive) {
-  const worker = state.config.workerUrl;
-  const { id, secret } = deviceIdentity();
-  if (!id || !secret) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
-  if (interactive) {
-    try { localStorage.setItem('bfph-auth-pending', String(Date.now())); } catch (_) {}
-    const hash = await sha256Hex(secret);
-    location.href = worker + '/auth/start?device=' + encodeURIComponent(id) +
-      '&secret_hash=' + hash;
-    return new Promise(() => {}); // trang sắp chuyển đi
+let workerTokenFlight = null;
+function requestTokenViaWorker(interactive) {
+  if (!interactive && workerTokenFlight) return workerTokenFlight;
+  const run = (async () => {
+    const worker = state.config.workerUrl;
+    const { id, secret } = await ensureDeviceIdentity();
+    if (!validDevicePair(id, secret)) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
+    if (interactive) {
+      try { localStorage.setItem('bfph-auth-pending', String(Date.now())); } catch (_) {}
+      const hash = await sha256Hex(secret);
+      location.href = worker + '/auth/start?device=' + encodeURIComponent(id) +
+        '&secret_hash=' + hash;
+      return new Promise(() => {}); // trang sắp chuyển đi
+    }
+    let res;
+    try {
+      res = await fetch(worker + '/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: id, secret })
+      });
+    } catch (e) {
+      const err = new Error('Không nối được máy chủ đăng nhập: ' + ((e && e.message) || e));
+      err.status = 0; throw err;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
+      const err = new Error('Máy chủ đăng nhập trả ' + res.status + ': ' +
+        (data.error || 'không có access_token'));
+      err.status = res.status; throw err;
+    }
+    state.token = data.access_token;
+    state.tokenExp = Date.now() + Number(data.expires_in || 3599) * 1000;
+    if (data.email) state.email = data.email;
+    saveToken(); renderAuth();
+    try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
+    return state.token;
+  })();
+  if (!interactive) {
+    workerTokenFlight = run;
+    run.catch(() => {}).finally(() => { if (workerTokenFlight === run) workerTokenFlight = null; });
   }
-  let res;
-  try {
-    res = await fetch(worker + '/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ deviceId: id, secret })
-    });
-  } catch (_) {
-    throw new Error('Không nối được máy chủ đăng nhập. Kiểm tra mạng rồi thử lại.');
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.access_token) {
-    throw new Error(data.error || 'Chưa đăng nhập bền lâu trên máy này, chạm Đăng nhập một lần.');
-  }
-  state.token = data.access_token;
-  state.tokenExp = Date.now() + Number(data.expires_in || 3599) * 1000;
-  if (data.email) state.email = data.email;
-  saveToken(); renderAuth();
-  try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
-  return state.token;
+  return run;
 }
-let workerLoginCheckBusy = false;
-async function checkWorkerLoginOnReturn() {
-  // iPhone mở trang Google ngoài app đã cài; đăng nhập xong quay lại app
-  // thì trang không tải lại, nên phải tự hỏi Worker khi app hiện lại.
-  if (!state.config.workerUrl || isLoggedIn() || workerLoginCheckBusy) return;
-  let pending = false;
-  try { pending = Boolean(localStorage.getItem('bfph-auth-pending')); } catch (_) {}
-  if (!pending && !state.authJustOk) return;
-  workerLoginCheckBusy = true;
-  toast('Bro chờ chút nhé, đang hoàn tất đăng nhập...', 9000);
+function authPendingFresh() {
   try {
-    await requestTokenViaWorkerRetry();
-    state.authJustOk = false;
-    toast('Đăng nhập bền lâu thành công.', 6000);
-    renderAuth(); refreshCatalog(false); processQueue();
-  } catch (err) {
-    toast('Đăng nhập chưa xong: ' + ((err && err.message) || err), 12000);
-    renderAuth();
-  } finally { workerLoginCheckBusy = false; }
+    const at = Number(localStorage.getItem('bfph-auth-pending') || 0);
+    return Boolean(at && Date.now() - at < 30 * 60 * 1000);
+  } catch (_) { return false; }
+}
+let workerLoginCheckFlight = null;
+function checkWorkerLoginOnReturn() {
+  // Một luồng duy nhất dù init/focus/pageshow/visibility cùng gọi.
+  if (workerLoginCheckFlight) return workerLoginCheckFlight;
+  if (!state.config.workerUrl || isLoggedIn()) return Promise.resolve(false);
+  if (!authPendingFresh() && !state.authJustOk) return Promise.resolve(false);
+  workerLoginCheckFlight = (async () => {
+    toast('Bro chờ chút nhé, đang hoàn tất đăng nhập...', 70000);
+    try {
+      await requestTokenViaWorkerRetry();
+      state.authJustOk = false;
+      toast('Đăng nhập bền lâu thành công.', 6000);
+      renderAuth(); refreshCatalog(false); processQueue();
+      return true;
+    } catch (err) {
+      state.authJustOk = false;
+      try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
+      toast('Đăng nhập chưa xong: ' + ((err && err.message) || err), 30000);
+      renderAuth();
+      return false;
+    } finally { workerLoginCheckFlight = null; }
+  })();
+  return workerLoginCheckFlight;
 }
 function loadGoogleIdentity() {
   if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
@@ -5080,13 +5139,11 @@ async function init() {
   setTab('capture');
   updateFxMode();
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();
-  if (state.config.workerUrl && (state.authJustOk || !isLoggedIn())) {
-    // Vừa quay về từ Google hoặc vé đã hết: xin vé mới lặng lẽ qua Worker.
-    if (state.authJustOk) toast('Bro chờ chút nhé, đang hoàn tất đăng nhập...', 9000);
-    (state.authJustOk ? requestTokenViaWorkerRetry() : requestTokenViaWorker(false)).then(() => {
-      if (state.authJustOk) toast('Đăng nhập bền lâu thành công.', 6000);
+  if (state.config.workerUrl && !isLoggedIn()) {
+    if (state.authJustOk || authPendingFresh()) checkWorkerLoginOnReturn();
+    else requestTokenViaWorker(false).then(() => {
       renderAuth(); refreshCatalog(false); processQueue();
-    }).catch((err) => { if (state.authJustOk) toast('Đăng nhập chưa xong: ' + ((err && err.message) || err), 12000); renderAuth(); });
+    }).catch(() => { renderAuth(); }); // chưa từng đăng nhập: im lặng, nút Đăng nhập vẫn hiện
   }
   if (!isStandalone()) $('install-box').hidden = false;
   if (isIOS() && !isStandalone()) {

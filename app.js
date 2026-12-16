@@ -81,6 +81,12 @@ function toast(msg, keepMs, action) {
   }
   stack.appendChild(el);
   timer = setTimeout(dismiss, keepMs || 6000);
+  return dismiss;
+}
+function dismissToast(msg) {
+  const stack = $('toast-stack');
+  if (!stack) return;
+  [...stack.children].forEach(el => { if (el.dataset.msg === msg) el.remove(); });
 }
 // ---------- Icon nét trần (v28): C1 nét màu nền sáng, C3 nét sáng nền tối ----------
 // Không ô nền, không khối 3D; màu + phát sáng do CSS theo theme quyết định.
@@ -1204,29 +1210,48 @@ function requestTokenViaWorker(interactive) {
   }
   return run;
 }
+const AUTH_WAIT_MSG = 'Bro chờ chút nhé, đang hoàn tất đăng nhập...';
+function clearAuthPending() {
+  try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
+}
 function authPendingFresh() {
   try {
     const at = Number(localStorage.getItem('bfph-auth-pending') || 0);
-    return Boolean(at && Date.now() - at < 30 * 60 * 1000);
+    // Pending chỉ có nghĩa trong lúc vừa quay về từ Google; cũ hơn
+    // 10 phút là rác của lần đăng nhập trước, xoá luôn.
+    if (at && Date.now() - at >= 10 * 60 * 1000) { clearAuthPending(); return false; }
+    return Boolean(at);
   } catch (_) { return false; }
 }
 let workerLoginCheckFlight = null;
 function checkWorkerLoginOnReturn() {
   // Một luồng duy nhất dù init/focus/pageshow/visibility cùng gọi.
   if (workerLoginCheckFlight) return workerLoginCheckFlight;
-  if (!state.config.workerUrl || isLoggedIn()) return Promise.resolve(false);
-  if (!authPendingFresh() && !state.authJustOk) return Promise.resolve(false);
+  if (!state.config.workerUrl) return Promise.resolve(false);
+  if (isLoggedIn()) { clearAuthPending(); dismissToast(AUTH_WAIT_MSG); return Promise.resolve(false); }
+  if (!authPendingFresh() && !state.authJustOk) { dismissToast(AUTH_WAIT_MSG); return Promise.resolve(false); }
   workerLoginCheckFlight = (async () => {
-    toast('Bro chờ chút nhé, đang hoàn tất đăng nhập...', 70000);
+    // Chỉ hiện hộp chờ nếu việc hoàn tất thật sự kéo dài; xin vé
+    // xong nhanh thì không hiện gì ngoài báo thành công.
+    let dismissWait = null;
+    const waitTimer = setTimeout(() => { dismissWait = toast(AUTH_WAIT_MSG, 70000); }, 1200);
+    const stopWait = () => {
+      clearTimeout(waitTimer);
+      if (dismissWait) dismissWait();
+      dismissToast(AUTH_WAIT_MSG);
+    };
     try {
       await requestTokenViaWorkerRetry();
+      stopWait();
       state.authJustOk = false;
+      clearAuthPending();
       toast('Đăng nhập bền lâu thành công.', 6000);
       renderAuth(); refreshCatalog(false); processQueue();
       return true;
     } catch (err) {
+      stopWait();
       state.authJustOk = false;
-      try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
+      clearAuthPending();
       toast('Đăng nhập chưa xong: ' + ((err && err.message) || err), 30000);
       renderAuth();
       return false;
@@ -5140,6 +5165,7 @@ async function init() {
   setTab('capture');
   updateFxMode();
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();
+  if (isLoggedIn()) { clearAuthPending(); dismissToast(AUTH_WAIT_MSG); }
   if (state.config.workerUrl && !isLoggedIn()) {
     if (state.authJustOk || authPendingFresh()) checkWorkerLoginOnReturn();
     else requestTokenViaWorker(false).then(() => {

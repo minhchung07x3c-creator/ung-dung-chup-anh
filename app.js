@@ -1078,50 +1078,51 @@ function loadToken() {
 // ---------- Đăng nhập bền lâu qua máy chủ trung gian (Cloudflare Worker) ----------
 // Điện thoại giữ một bí mật riêng; Worker giữ chìa khóa dài hạn của Google.
 let cachedDeviceIdentity = null;
-function validDevicePair(id, secret) {
-  return /^[A-Za-z0-9-]{8,80}$/.test(id || '') && typeof secret === 'string' && secret.length >= 32;
+// v34: một mã máy ngẫu nhiên dài duy nhất là khóa đăng nhập.
+// auth/start chỉ gửi SHA-256 của mã máy; /token gửi mã máy trong thân
+// POST qua HTTPS và Worker tự băm để tra KV. Không còn cặp id/secret
+// có thể lệch nhau giữa app cài và Safari.
+function validDeviceKey(key) {
+  return typeof key === 'string' && /^[A-Za-z0-9_-]{43,128}$/.test(key);
 }
-function persistDeviceIdentity(id, secret) {
+function persistDeviceIdentity(key) {
   try {
-    localStorage.setItem('bfph-device-id', id);
-    localStorage.setItem('bfph-device-secret', secret);
+    localStorage.setItem('bfph-device-key', key);
+    localStorage.setItem('bfph-device-id', key);
+    localStorage.setItem('bfph-device-secret', key);
   } catch (_) {}
   try {
     const dir = location.pathname.replace(/[^/]*$/, '') || '/';
     document.cookie = 'bfph-device=' +
-      encodeURIComponent(JSON.stringify({ id, secret })) +
+      encodeURIComponent(JSON.stringify({ id: key, secret: key, key })) +
       '; Max-Age=31536000; Path=' + dir + '; SameSite=Lax' +
       (location.protocol === 'https:' ? '; Secure' : '');
   } catch (_) {}
-  // Bản bền nhất trong IndexedDB của app: localStorage/cookie bị iPhone
-  // dọn hoặc tách vùng cũng không sinh mã máy mới làm lệch chìa khóa Worker.
-  idbPut('meta', { id: 'device-identity', deviceId: id, secret }).catch(() => {});
+  idbPut('meta', { id: 'device-identity', deviceId: key, secret: key, key }).catch(() => {});
 }
 function deviceIdentity() {
   if (cachedDeviceIdentity) return cachedDeviceIdentity;
-  let id = '', secret = '';
+  let key = '';
   try {
-    id = localStorage.getItem('bfph-device-id') || '';
-    secret = localStorage.getItem('bfph-device-secret') || '';
+    key = localStorage.getItem('bfph-device-key') ||
+      localStorage.getItem('bfph-device-secret') || '';
   } catch (_) {}
-  if (!validDevicePair(id, secret)) {
-    // Chỉ nhận cặp đầy đủ từ cookie, không lấy nửa này ghép nửa kia.
+  if (!validDeviceKey(key)) {
     try {
       const m = document.cookie.match(/(?:^|;\s*)bfph-device=([^;]*)/);
       if (m) {
         const saved = JSON.parse(decodeURIComponent(m[1]));
-        if (validDevicePair(saved.id, saved.secret)) { id = saved.id; secret = saved.secret; }
+        key = saved.key || saved.secret || '';
       }
     } catch (_) {}
   }
-  if (!validDevicePair(id, secret)) {
-    id = uid();
+  if (!validDeviceKey(key)) {
     const bytes = new Uint8Array(32);
     crypto.getRandomValues(bytes);
-    secret = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+    key = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
   }
-  cachedDeviceIdentity = { id, secret };
-  persistDeviceIdentity(id, secret);
+  cachedDeviceIdentity = { id: key, secret: key, key };
+  persistDeviceIdentity(key);
   return cachedDeviceIdentity;
 }
 let deviceIdentityReady = null;
@@ -1130,9 +1131,10 @@ function ensureDeviceIdentity() {
   deviceIdentityReady = (async () => {
     try {
       const row = await idbGet('meta', 'device-identity');
-      if (row && validDevicePair(row.deviceId, row.secret)) {
-        cachedDeviceIdentity = { id: row.deviceId, secret: row.secret };
-        persistDeviceIdentity(row.deviceId, row.secret);
+      const key = row && (row.key || row.secret || '');
+      if (validDeviceKey(key)) {
+        cachedDeviceIdentity = { id: key, secret: key, key };
+        persistDeviceIdentity(key);
         return cachedDeviceIdentity;
       }
     } catch (_) {}
@@ -1164,13 +1166,12 @@ function requestTokenViaWorker(interactive) {
   if (!interactive && workerTokenFlight) return workerTokenFlight;
   const run = (async () => {
     const worker = state.config.workerUrl;
-    const { id, secret } = await ensureDeviceIdentity();
-    if (!validDevicePair(id, secret)) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
+    const { key } = await ensureDeviceIdentity();
+    if (!validDeviceKey(key)) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
     if (interactive) {
       try { localStorage.setItem('bfph-auth-pending', String(Date.now())); } catch (_) {}
-      const hash = await sha256Hex(secret);
-      location.href = worker + '/auth/start?device=' + encodeURIComponent(id) +
-        '&secret_hash=' + hash;
+      const deviceHash = await sha256Hex(key);
+      location.href = worker + '/auth/start?device=' + encodeURIComponent(deviceHash);
       return new Promise(() => {}); // trang sắp chuyển đi
     }
     let res;
@@ -1178,7 +1179,7 @@ function requestTokenViaWorker(interactive) {
       res = await fetch(worker + '/token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ deviceId: id, secret })
+        body: JSON.stringify({ deviceId: key })
       });
     } catch (e) {
       const err = new Error('Không nối được máy chủ đăng nhập: ' + ((e && e.message) || e));

@@ -4,6 +4,7 @@
    IndexedDB khi mất mạng và tự gửi lên Google Drive khi có mạng. */
 const $ = (id) => document.getElementById(id);
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DEFAULT_WORKER_URL = 'https://anh-thi-cong-auth.minhchung07x3c.workers.dev';
 const state = {
   config: loadConfig(),
   token: '', tokenExp: 0, email: '',
@@ -44,15 +45,17 @@ function loadConfig() {
   const q = new URLSearchParams(location.search);
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('bfph-config') || '{}'); } catch (_) {}
+  const fromCookie = readConfigCookie();
   if (!saved.clientId) {
-    const fromCookie = readConfigCookie();
-    saved = { clientId: fromCookie.clientId || '', folder: saved.folder || fromCookie.folder || '' };
+    saved = { clientId: fromCookie.clientId || '', folder: saved.folder || fromCookie.folder || '',
+      workerUrl: saved.workerUrl || fromCookie.workerUrl || '' };
   }
   const cfg = {
     clientId: q.get('clientId') || saved.clientId || '',
-    folder: q.get('folder') || saved.folder || 'BuildFlow Ảnh thi công'
+    folder: q.get('folder') || saved.folder || 'BuildFlow Ảnh thi công',
+    workerUrl: (q.get('worker') || saved.workerUrl || fromCookie.workerUrl || DEFAULT_WORKER_URL).replace(/\/+$/, '')
   };
-  if (cfg.clientId) saveConfig(cfg);
+  if (cfg.clientId || cfg.workerUrl) saveConfig(cfg);
   return cfg;
 }
 function toast(msg, keepMs, action) {
@@ -1069,6 +1072,59 @@ function loadToken() {
     }
   } catch (_) {}
 }
+
+// ---------- Đăng nhập bền lâu qua máy chủ trung gian (Cloudflare Worker) ----------
+// Điện thoại giữ một bí mật riêng; Worker giữ chìa khóa dài hạn của Google.
+function deviceIdentity() {
+  let id = '', secret = '';
+  try {
+    id = localStorage.getItem('bfph-device-id') || '';
+    secret = localStorage.getItem('bfph-device-secret') || '';
+    if (!id || !secret) {
+      id = uid();
+      const bytes = new Uint8Array(32);
+      crypto.getRandomValues(bytes);
+      secret = [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+      localStorage.setItem('bfph-device-id', id);
+      localStorage.setItem('bfph-device-secret', secret);
+    }
+  } catch (_) {}
+  return { id, secret };
+}
+async function sha256Hex(text) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function requestTokenViaWorker(interactive) {
+  const worker = state.config.workerUrl;
+  const { id, secret } = deviceIdentity();
+  if (!id || !secret) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
+  if (interactive) {
+    const hash = await sha256Hex(secret);
+    location.href = worker + '/auth/start?device=' + encodeURIComponent(id) +
+      '&secret_hash=' + hash;
+    return new Promise(() => {}); // trang sắp chuyển đi
+  }
+  let res;
+  try {
+    res = await fetch(worker + '/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId: id, secret })
+    });
+  } catch (_) {
+    throw new Error('Không nối được máy chủ đăng nhập. Kiểm tra mạng rồi thử lại.');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error || 'Chưa đăng nhập bền lâu trên máy này, chạm Đăng nhập một lần.');
+  }
+  state.token = data.access_token;
+  state.tokenExp = Date.now() + Number(data.expires_in || 3599) * 1000;
+  if (data.email) state.email = data.email;
+  saveToken(); renderAuth();
+  return state.token;
+}
 function loadGoogleIdentity() {
   if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -1084,6 +1140,12 @@ function parseOAuthReturn() {
   // Đăng nhập kiểu chuyển trang trên iPhone: Google trả token ở phần #.
   if (!location.hash || location.hash.length < 2) return;
   const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get('auth') === 'ok') {
+    state.authJustOk = true;
+    if (p.get('email')) state.email = p.get('email');
+  } else if (p.get('auth') === 'error') {
+    toast(p.get('message') || 'Đăng nhập không thành công.', 9000);
+  }
   const oauthError = p.get('error');
   if (oauthError) {
     toast(oauthError === 'access_denied'
@@ -1099,6 +1161,7 @@ function parseOAuthReturn() {
   history.replaceState(null, '', location.pathname + location.search);
 }
 async function requestToken(interactive) {
+  if (state.config.workerUrl) return requestTokenViaWorker(Boolean(interactive));
   if (!state.config.clientId) {
     throw new Error('Thiếu Web Client ID. Hãy dán Web Client ID ở ô phía trên (chỉ một lần).');
   }
@@ -1929,12 +1992,15 @@ function renderAuth() {
   loginBtn.hidden = logged;
   loginBtn.textContent = 'Đăng nhập';
   renderHeroSub();
-  $('config-warn').hidden = Boolean(state.config.clientId);
+  $('config-warn').hidden = Boolean(state.config.clientId || state.config.workerUrl);
   // Phiên hết hạn giữa chừng khi app đang mở: tự hiện lại nút đúng lúc.
   if (authExpiryTimer) { clearTimeout(authExpiryTimer); authExpiryTimer = null; }
   if (logged) {
     const ms = Math.min(state.tokenExp - 60000 - Date.now(), 2147483647);
-    if (ms > 0) authExpiryTimer = setTimeout(renderAuth, ms);
+    if (ms > 0) authExpiryTimer = setTimeout(() => {
+      // Vé sắp hết: tự xin vé mới qua Worker, không bắt đăng nhập lại.
+      ensureToken(false).then(() => renderAuth()).catch(() => renderAuth());
+    }, ms);
   }
 }
 function renderHeroSub() {
@@ -4964,6 +5030,12 @@ async function init() {
   setTab('capture');
   updateFxMode();
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();
+  if (state.config.workerUrl && (state.authJustOk || !isLoggedIn())) {
+    // Vừa quay về từ Google hoặc vé đã hết: xin vé mới lặng lẽ qua Worker.
+    requestTokenViaWorker(false).then(() => {
+      renderAuth(); refreshCatalog(false); processQueue();
+    }).catch(() => { if (state.authJustOk) toast('Đăng nhập chưa xong, chạm Đăng nhập lại giúp em.', 9000); renderAuth(); });
+  }
   if (!isStandalone()) $('install-box').hidden = false;
   if (isIOS() && !isStandalone()) {
     $('install-text').innerHTML =

@@ -88,6 +88,30 @@ function dismissToast(msg) {
   if (!stack) return;
   [...stack.children].forEach(el => { if (el.dataset.msg === msg) el.remove(); });
 }
+// Hộp thoại giữa màn hình khi đăng nhập xong: tự tắt sau vài giây,
+// bấm vào tắt ngay, không bao giờ kẹt lại.
+function showLoginSuccessDialog() {
+  const old = document.getElementById('login-success-dialog');
+  if (old) old.remove();
+  const wrap = document.createElement('div');
+  wrap.id = 'login-success-dialog';
+  wrap.setAttribute('role', 'status');
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;pointer-events:none;padding:24px;box-sizing:border-box';
+  const card = document.createElement('div');
+  card.style.cssText = 'pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 34px;border-radius:24px;background:rgba(255,255,255,.82);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 18px 50px rgba(15,23,42,.22);border:1px solid rgba(255,255,255,.7);text-align:center;transition:opacity .35s ease,transform .35s ease';
+  card.innerHTML = '<span style="display:flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;font-size:30px;font-weight:700;line-height:1">✓</span>' +
+    '<span style="font-size:19px;font-weight:700;color:#0f172a">Đăng nhập thành công</span>';
+  wrap.appendChild(card);
+  document.body.appendChild(wrap);
+  let gone = false;
+  const close = () => {
+    if (gone) return; gone = true;
+    card.style.opacity = '0'; card.style.transform = 'scale(.94)';
+    setTimeout(() => wrap.remove(), 380);
+  };
+  card.addEventListener('click', close);
+  setTimeout(close, 2800);
+}
 // ---------- Icon nét trần (v28): C1 nét màu nền sáng, C3 nét sáng nền tối ----------
 // Không ô nền, không khối 3D; màu + phát sáng do CSS theo theme quyết định.
 function lineIcon(kind) {
@@ -1245,7 +1269,7 @@ function checkWorkerLoginOnReturn() {
       stopWait();
       state.authJustOk = false;
       clearAuthPending();
-      toast('Đăng nhập bền lâu thành công.', 6000);
+      showLoginSuccessDialog();
       renderAuth(); refreshCatalog(false); processQueue();
       return true;
     } catch (err) {

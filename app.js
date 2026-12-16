@@ -1127,6 +1127,7 @@ async function requestTokenViaWorker(interactive) {
   const { id, secret } = deviceIdentity();
   if (!id || !secret) throw new Error('Máy chưa lưu được mã đăng nhập riêng.');
   if (interactive) {
+    try { localStorage.setItem('bfph-auth-pending', String(Date.now())); } catch (_) {}
     const hash = await sha256Hex(secret);
     location.href = worker + '/auth/start?device=' + encodeURIComponent(id) +
       '&secret_hash=' + hash;
@@ -1150,7 +1151,28 @@ async function requestTokenViaWorker(interactive) {
   state.tokenExp = Date.now() + Number(data.expires_in || 3599) * 1000;
   if (data.email) state.email = data.email;
   saveToken(); renderAuth();
+  try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
   return state.token;
+}
+let workerLoginCheckBusy = false;
+async function checkWorkerLoginOnReturn() {
+  // iPhone mở trang Google ngoài app đã cài; đăng nhập xong quay lại app
+  // thì trang không tải lại, nên phải tự hỏi Worker khi app hiện lại.
+  if (!state.config.workerUrl || isLoggedIn() || workerLoginCheckBusy) return;
+  let pending = false;
+  try { pending = Boolean(localStorage.getItem('bfph-auth-pending')); } catch (_) {}
+  if (!pending && !state.authJustOk) return;
+  workerLoginCheckBusy = true;
+  toast('Bro chờ chút nhé, đang hoàn tất đăng nhập...', 9000);
+  try {
+    await requestTokenViaWorkerRetry();
+    state.authJustOk = false;
+    toast('Đăng nhập bền lâu thành công.', 6000);
+    renderAuth(); refreshCatalog(false); processQueue();
+  } catch (err) {
+    toast('Đăng nhập chưa xong: ' + ((err && err.message) || err), 12000);
+    renderAuth();
+  } finally { workerLoginCheckBusy = false; }
 }
 function loadGoogleIdentity() {
   if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
@@ -4953,7 +4975,7 @@ function bind() {
     toggleStagedSelected(state.staged.find(x => x.id === cell.dataset.id));
   });
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') resumeAutoSync();
+    if (document.visibilityState === 'visible') { resumeAutoSync(); checkWorkerLoginOnReturn(); }
     else {
       flushRecordingChunk();
       if (!isRecordingNow()) {
@@ -4969,7 +4991,8 @@ function bind() {
       else stopCameraStream();
     }
   });
-  window.addEventListener('pageshow', () => { resumeAutoSync(); });
+  window.addEventListener('pageshow', () => { resumeAutoSync(); checkWorkerLoginOnReturn(); });
+  window.addEventListener('focus', () => { checkWorkerLoginOnReturn(); });
   $('delete-undo').addEventListener('click', () => { deleteUndoManager.undo().catch(() => {}); });
   $('queue-list').addEventListener('click', async (e) => {
     const pauseBtn = e.target.closest('.queue-pause');
@@ -5063,7 +5086,7 @@ async function init() {
     (state.authJustOk ? requestTokenViaWorkerRetry() : requestTokenViaWorker(false)).then(() => {
       if (state.authJustOk) toast('Đăng nhập bền lâu thành công.', 6000);
       renderAuth(); refreshCatalog(false); processQueue();
-    }).catch(() => { if (state.authJustOk) toast('Đăng nhập chưa xong, chạm Đăng nhập lại giúp em.', 9000); renderAuth(); });
+    }).catch((err) => { if (state.authJustOk) toast('Đăng nhập chưa xong: ' + ((err && err.message) || err), 12000); renderAuth(); });
   }
   if (!isStandalone()) $('install-box').hidden = false;
   if (isIOS() && !isStandalone()) {

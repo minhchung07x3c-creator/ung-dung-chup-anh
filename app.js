@@ -565,7 +565,7 @@ function showBusy(opts) {
   busyDepth += 1;
   const box = typeof document !== 'undefined' ? $('busy-dialog') : null;
   if (!box) return busyDepth;
-  $('busy-title').textContent = 'Bro chờ chút nhé';
+  $('busy-title').textContent = 'Đại ca chờ chút nhé';
   $('busy-text').textContent = o.text || 'Đang chuẩn bị… Đừng tắt app, xong em mở ngay.';
   busyCancelAction = typeof o.onCancel === 'function' ? o.onCancel : null;
   const cancel = $('busy-cancel');
@@ -1234,7 +1234,7 @@ function requestTokenViaWorker(interactive) {
   }
   return run;
 }
-const AUTH_WAIT_MSG = 'Bro chờ chút nhé, đang hoàn tất đăng nhập...';
+const AUTH_WAIT_MSG = 'Đại ca chờ chút nhé, đang hoàn tất đăng nhập...';
 function clearAuthPending() {
   try { localStorage.removeItem('bfph-auth-pending'); } catch (_) {}
 }

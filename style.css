@@ -1831,3 +1831,67 @@ main{
 #queue-card,#tab-history,#tab-buildflow{flex:0 1 auto}
 #queue-list,#sent-list,#bf-content{flex:0 1 auto}
 #queue-list:empty,#bf-content:empty{display:none}
+
+/* ===== v46: dải mờ trải xuống dưới cho 3 tab trong
+   (Hàng chờ/Lịch sử/BuildFlow). Ảnh nền lộ vệt mờ ngang mép cắt
+   cứng ở khoảng 3/4 màn hình phía dưới bảng co giãn. Lớp sương này
+   chỉ hiện khi một trong 3 tab đang mở: bắt đầu trong suốt ở nửa
+   trên, mờ nhẹ dần rồi đậm đều xuống đáy, không mép ngang.
+   Màn khóa và tab Chụp không có lớp này. ===== */
+body:has(#queue-card:not([hidden]))::after,
+body:has(#tab-history:not([hidden]))::after,
+body:has(#tab-buildflow:not([hidden]))::after{
+  content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
+  background:linear-gradient(180deg,
+    rgba(255,246,235,0) 46%,
+    rgba(255,246,235,.18) 60%,
+    rgba(255,243,230,.38) 76%,
+    rgba(255,240,226,.55) 100%);
+  -webkit-backdrop-filter:blur(18px) saturate(1.15);
+  backdrop-filter:blur(18px) saturate(1.15);
+  -webkit-mask-image:linear-gradient(180deg,transparent 44%,rgba(0,0,0,.35) 58%,#000 74%);
+  mask-image:linear-gradient(180deg,transparent 44%,rgba(0,0,0,.35) 58%,#000 74%);
+}
+html[data-theme="dark"] body:has(#queue-card:not([hidden]))::after,
+html[data-theme="dark"] body:has(#tab-history:not([hidden]))::after,
+html[data-theme="dark"] body:has(#tab-buildflow:not([hidden]))::after{
+  background:linear-gradient(180deg,
+    rgba(5,8,18,0) 46%,
+    rgba(5,8,18,.22) 60%,
+    rgba(5,8,18,.42) 76%,
+    rgba(5,8,18,.58) 100%);
+}
+
+
+/* ===== v46: màn đăng nhập bám nguyên ảnh MB anh gửi + chữ Boss.
+   Bảng kính trong hơn, thấy rõ ảnh nền mờ phía sau như ảnh gốc,
+   viền trắng mảnh ôm khung bo góc, thanh đỏ ôm đáy bảng.
+   Chức năng giữ nguyên: bấm icon Face ID mới quét. ===== */
+.bf-lock-brand{left:18px;gap:10px}
+#bf-lock-logo{width:58px;height:58px;border-radius:14px}
+.bf-lock-title{font-size:23px}
+.bf-lock-sub{font-size:14px}
+.bf-lock-side{right:16px;gap:10px}
+.bf-lock-side img{width:50px;height:50px}
+.bf-lock-side img.bf-lock-bee{width:52px;height:70px}
+.bf-lock-card{
+  left:18px;right:18px;padding:20px 26px 0;
+  background:rgba(255,255,255,.10);
+  -webkit-backdrop-filter:blur(14px) saturate(1.2);
+  backdrop-filter:blur(14px) saturate(1.2);
+  border:1px solid rgba(255,255,255,.85);
+  box-shadow:0 18px 48px rgba(0,0,0,.18);
+}
+.bf-lock-hello{margin-top:14px}
+.bf-lock-boss{margin:6px 0 0;font-size:34px;font-weight:700;line-height:1.1;color:#2c1e1a;letter-spacing:.01em}
+.bf-lock-name-row{margin-top:2px}
+.bf-lock-name-row h2{font-size:44px}
+#bf-faceid{width:60px;height:60px}
+#bf-faceid img{width:60px;height:60px}
+.bf-lock-pw-label{margin-top:16px}
+@media (max-height:720px){
+  .bf-lock-boss{font-size:30px}
+  .bf-lock-name-row h2{font-size:40px}
+  .bf-lock-hello{margin-top:8px}
+  .bf-lock-pw-label{margin-top:10px}
+}

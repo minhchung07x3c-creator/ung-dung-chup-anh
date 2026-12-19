@@ -28,7 +28,7 @@ if(m)m.content='#241a16';}catch(e){document.documentElement.dataset.theme='light
 <meta name="apple-mobile-web-app-title" content="Hiện trường PRO">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@300;400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=43">
+<link rel="stylesheet" href="style.css?v=44">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* v42: phiên đã mở khóa thì không khóa lại khi reload; ảnh nền riêng áp ngay tránh nháy. */
@@ -364,7 +364,7 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
   var msg=document.getElementById('bf-lock-msg');
   var pin=document.getElementById('bf-pin');
   var pending=null;
-  var faceBusy=false,autoTried=false,pinTouched=false;
+  var faceBusy=false;
   var PIN_SALT='bf-lock-v41:';
   var PIN_HASH='49deb0e0cd32fb03a27b1067c421728dfe2865bd1518dda5662ae1fb3f33292e';
   try{
@@ -422,7 +422,7 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
       return false;
     });
   }
-  function faceAuth(auto){
+  function faceAuth(){
     if(faceBusy)return Promise.resolve(false);
     var id=credId();
     if(!id)return faceCreate().then(function(ok){if(ok)unlock();});
@@ -430,20 +430,20 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
       say('Máy này chưa hỗ trợ Face ID trong app, anh nhập mật khẩu nhé.');return Promise.resolve(false);
     }
     faceBusy=true;
-    /* v42: ghim đúng credential đã lưu (allowCredentials) + mediation
-       'required' để iOS hiện thẳng sheet của khóa này, không qua màn
-       chọn khóa/QR. Sheet xác nhận của iOS là của hệ thống, web/PWA
-       không bỏ được; tự gọi một lần khi mở màn khóa (dưới) để anh chỉ
-       còn bấm nút xanh một chạm rồi quét. */
+    /* v44: chỉ gọi khi anh bấm icon Face ID (hoặc nút cần mở khóa),
+       mở màn khóa đứng yên chờ như app ngân hàng. Ghim đúng credential
+       đã lưu (allowCredentials) + mediation 'required' để iOS hiện
+       thẳng sheet của khóa này, không qua màn chọn khóa/QR. Sheet xác
+       nhận của iOS là của hệ thống, web/PWA không bỏ được: bấm nút
+       xanh một chạm rồi quét mặt vào. */
     return navigator.credentials.get({mediation:'required',publicKey:{
       challenge:challenge(),rpId:location.hostname,timeout:60000,userVerification:'required',
       allowCredentials:[{type:'public-key',id:unb64u(id),transports:['internal']}]
     }}).then(function(){faceBusy=false;unlock();return true;}).catch(function(){
       faceBusy=false;
       /* Hủy/thất bại: dừng hẳn, không tự gọi lại vòng lặp; chỉ bấm
-         icon Face ID (hoặc nút cần mở khóa) mới gọi tiếp. Lần tự gọi
-         đầu mà iOS chưa cho hiện sheet thì nhắc nhẹ, không báo lỗi. */
-      say(auto?'':'Chưa quét được Face ID, anh thử lại hoặc nhập mật khẩu nhé.');
+         icon Face ID (hoặc nút cần mở khóa) mới gọi tiếp. */
+      say('Chưa quét được Face ID, anh thử lại hoặc nhập mật khẩu nhé.');
       return false;
     });
   }
@@ -464,9 +464,9 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
   }
   document.getElementById('bf-faceid').addEventListener('click',function(){pending=null;faceAuth();});
   document.getElementById('bf-unlock').addEventListener('click',checkPin);
-  pin.addEventListener('focus',function(){pinTouched=true;lock.classList.add('bf-kb');});
+  pin.addEventListener('focus',function(){lock.classList.add('bf-kb');});
   pin.addEventListener('blur',function(){lock.classList.remove('bf-kb');});
-  pin.addEventListener('input',function(){pinTouched=true;if(pin.value.length>=4)checkPin();});
+  pin.addEventListener('input',function(){if(pin.value.length>=4)checkPin();});
   pin.addEventListener('keydown',function(e){if(e.key==='Enter')checkPin();});
   function googleAction(){
     var b=document.getElementById('login-btn');
@@ -511,26 +511,8 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
     im.onerror=function(){say('Chưa đọc được ảnh này, anh chọn ảnh khác nhé.');URL.revokeObjectURL(url);};
     im.src=url;
   });
-  /* v42: mở màn khóa là tự gọi quét Face ID đúng một lần (đã cài khóa,
-     chưa mở khóa trong phiên, anh chưa chạm vào mật khẩu) để sheet iOS
-     tự hiện, anh chỉ bấm nút xanh một chạm. WebKit cho gọi modal
-     passkey một lần mỗi lần tải trang ngoài thao tác chạm; hủy thì
-     autoTried giữ nguyên, không gọi lại cho tới khi anh bấm icon. */
-  function autoFace(){
-    if(autoTried||faceBusy||pinTouched)return;
-    if(document.documentElement.classList.contains('bf-unlocked'))return;
-    if(lock.style.display==='none'||!credId())return;
-    if(document.visibilityState&&document.visibilityState!=='visible')return;
-    if(pin.value)return;
-    autoTried=true;
-    faceAuth(true);
-  }
-  /* Anh đã chạm bất cứ nút nào trên màn khóa trước lúc tự gọi thì
-     nhường thao tác của anh, không bật sheet chồng lên. */
-  lock.addEventListener('click',function(){pinTouched=true;},true);
-  setTimeout(autoFace,350);
 })();
 </script>
-<script src="app.js?v=43"></script>
+<script src="app.js?v=44"></script>
 </body>
 </html>

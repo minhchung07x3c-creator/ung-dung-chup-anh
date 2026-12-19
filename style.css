@@ -1821,3 +1821,13 @@ main{
 .bf-lock-card{transition:top .25s ease}
 #bf-lock.bf-kb .bf-lock-card{top:max(150px,15dvh)}
 #bf-lock.bf-kb .bf-lock-bottom,#bf-lock.bf-kb .bf-lock-chev{opacity:0;pointer-events:none}
+
+/* ===== v45: bảng Hàng chờ/Lịch sử/BuildFlow co vừa nội dung.
+   Trước đây .tab-panel flex:1 kéo bảng dài hết màn hình, danh sách
+   trống giãn theo đẩy thẻ "Hàng chờ trống" xuống đáy, khoảng trắng
+   mênh mông ở giữa. Nay bảng chỉ cao vừa nội dung; nhiều ảnh thì
+   bảng chạm trần khung cố định và danh sách cuộn nội bộ như cũ.
+   Màn Chụp giữ nguyên flex:1 cố định một màn hình. ===== */
+#queue-card,#tab-history,#tab-buildflow{flex:0 1 auto}
+#queue-list,#sent-list,#bf-content{flex:0 1 auto}
+#queue-list:empty,#bf-content:empty{display:none}

@@ -79,6 +79,12 @@ function toast(msg, keepMs, action) {
     btn.addEventListener('click', () => { dismiss(); action.fn(); });
     el.appendChild(btn);
   }
+  // v42: dấu × đóng toast, vùng bấm 44px như mọi modal/sheet.
+  const x = document.createElement('button');
+  x.type = 'button'; x.className = 'toast-close'; x.textContent = '✕';
+  x.setAttribute('aria-label', 'Đóng thông báo');
+  x.addEventListener('click', dismiss);
+  el.appendChild(x);
   stack.appendChild(el);
   timer = setTimeout(dismiss, keepMs || 6000);
   return dismiss;
@@ -98,7 +104,7 @@ function showLoginSuccessDialog() {
   wrap.setAttribute('role', 'status');
   wrap.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;pointer-events:none;padding:24px;box-sizing:border-box';
   const card = document.createElement('div');
-  card.style.cssText = 'pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 34px;border-radius:24px;background:rgba(255,255,255,.82);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 18px 50px rgba(15,23,42,.22);border:1px solid rgba(255,255,255,.7);text-align:center;transition:opacity .35s ease,transform .35s ease';
+  card.style.cssText = 'position:relative;pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 34px;border-radius:24px;background:rgba(255,255,255,.82);backdrop-filter:blur(18px) saturate(1.4);-webkit-backdrop-filter:blur(18px) saturate(1.4);box-shadow:0 18px 50px rgba(15,23,42,.22);border:1px solid rgba(255,255,255,.7);text-align:center;transition:opacity .35s ease,transform .35s ease';
   card.innerHTML = '<span style="display:flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;font-size:30px;font-weight:700;line-height:1">✓</span>' +
     '<span style="font-size:19px;font-weight:700;color:#0f172a">Đăng nhập thành công</span>';
   wrap.appendChild(card);
@@ -109,6 +115,13 @@ function showLoginSuccessDialog() {
     card.style.opacity = '0'; card.style.transform = 'scale(.94)';
     setTimeout(() => wrap.remove(), 380);
   };
+  // v42: dấu × đóng rõ, vùng bấm 44px, nhất quán toàn app.
+  const x = document.createElement('button');
+  x.type = 'button'; x.textContent = '✕';
+  x.setAttribute('aria-label', 'Đóng');
+  x.style.cssText = 'position:absolute;top:2px;right:2px;width:44px;height:44px;border:0;border-radius:50%;background:rgba(15,23,42,.08);color:#334155;font-size:20px;font-weight:800;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0';
+  x.addEventListener('click', (e) => { e.stopPropagation(); close(); });
+  card.appendChild(x);
   card.addEventListener('click', close);
   setTimeout(close, 2800);
 }
@@ -4826,7 +4839,16 @@ function bind() {
   // Kéo xuống làm mới danh mục (chỉ khi đang ở đầu trang, không quay/xem lớn).
   let ptrStartY = null, ptrDy = 0, ptrBusy = false;
   document.addEventListener('touchstart', (e) => {
-    ptrStartY = (window.scrollY <= 0 && $('camera').hidden && $('lightbox').hidden)
+    // v42: trang chính khóa cuộn, danh sách cuộn nội bộ. Chỉ kéo-làm-mới
+    // khi không ở trong danh sách đang cuộn dở và không mở sheet/modal,
+    // tránh chặn cuộn ngược của Hàng chờ/Lịch sử/BuildFlow.
+    let scroller = e.target && e.target.closest
+      ? e.target.closest('#queue-list,#sent-list,#bf-content,#staging-list,#picker-list,#send-confirm-groups,#tab-capture')
+      : null;
+    const sheetOpen = !$('picker-sheet-wrap').hidden ||
+      !$('send-confirm-wrap').hidden || !$('busy-dialog').hidden;
+    ptrStartY = (window.scrollY <= 0 && $('camera').hidden && $('lightbox').hidden &&
+      !sheetOpen && (!scroller || scroller.scrollTop <= 0))
       ? e.touches[0].clientY : null;
     ptrDy = 0;
   }, { passive: true });

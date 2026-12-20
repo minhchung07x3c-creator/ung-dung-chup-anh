@@ -1895,3 +1895,13 @@ html[data-theme="dark"] body:has(#tab-buildflow:not([hidden]))::after{
   .bf-lock-hello{margin-top:8px}
   .bf-lock-pw-label{margin-top:10px}
 }
+
+/* v47 phương án B: dấu ✓ xanh khi đã lưu bền, ! đỏ khi lỗi lưu */
+.cam-thumb-badge{position:absolute;left:3px;bottom:3px;width:19px;height:19px;border-radius:50%;
+  display:grid;place-items:center;font-size:12px;font-weight:900;color:#fff;z-index:2;
+  box-shadow:0 2px 8px rgba(0,0,0,.45);border:1.5px solid rgba(255,255,255,.95);
+  animation:cam-badge-pop .28s cubic-bezier(.34,1.6,.5,1)}
+.cam-thumb-badge.saved{background:#16a34a}
+.cam-thumb-badge.error{background:#dc2626}
+@keyframes cam-badge-pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){.cam-thumb-badge{animation:none}}

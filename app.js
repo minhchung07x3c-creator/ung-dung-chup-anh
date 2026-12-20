@@ -3786,6 +3786,7 @@ function bindVideoQuality() {
 let recStream = null, recRecorder = null, recTimer = null, recStart = 0;
 let recSession = null, recSeq = 0, recWriteChain = Promise.resolve();
 let recRamFallback = [], recCancelled = false, recStopping = false, recStarting = false;
+let lastFinishedCamItemId = '';
 async function openRecorder() {
   // Một màn hình camera kính duy nhất: nút Quay video mở chế độ Video.
   // Cơ chế ghi chunk IndexedDB/cứu quay dở giữ nguyên bên dưới.
@@ -3840,6 +3841,7 @@ async function finishRecording(session, recovered) {
   const name = recovered ? `VID_${stamp}_khoi-phuc.${ext}` : `VID_${stamp}.${ext}`;
   const file = new File([blob], name,
     { type: session.mime || 'video/mp4', lastModified: session.startedAt || Date.now() });
+  const beforeIds = new Set(state.staged.map(it => it.id));
   const before = state.staged.length;
   const result = await addPhotos([file], {
     projectCode: session.projectCode || '', projectName: session.projectName || '',
@@ -3847,6 +3849,11 @@ async function finishRecording(session, recovered) {
     note: session.note || '', recovered: Boolean(recovered)
   });
   // Chỉ dọn chunk sau khi video đã thành nháp bền trong máy.
+  const addedItem = state.staged.find(it => !beforeIds.has(it.id));
+  if (addedItem) {
+    camSaveState.set(addedItem.id, result && result.draftFailures ? 'error' : 'saved');
+    lastFinishedCamItemId = addedItem.id;
+  }
   if (state.staged.length > before && result && !result.draftFailures) {
     await deleteRecordingSession(session.id);
     return true;
@@ -3989,7 +3996,12 @@ async function toggleRecording() {
         if (wasCancelled) {
           await deleteRecordingSession(session.id);
         } else {
+          lastFinishedCamItemId = '';
           const ok = await finishRecording(session, false);
+          const vidItem = state.staged.find(it => it.id === lastFinishedCamItemId);
+          if (vidItem && !camSessionIds.includes(vidItem.id)) camSessionIds.push(vidItem.id);
+          if (vidItem) { renderCamStrip(); flyThumbToStrip(vidItem); }
+          if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
           if (ok === true) {
             setCamSaved('✓ Đã lưu video vào nháp', 3500);
           } else if (ok === 'empty') {
@@ -4046,6 +4058,7 @@ async function toggleRecording() {
 let camStream = null, camTrack = null, camBusy = false, camOpening = false;
 let camStreamKey = '', camKeepTimer = null;
 let camSessionIds = [], camFlashOn = false, camMode = 'photo';
+const camSaveState = new Map(); // id -> 'saved'|'error': ✓ chỉ khi lưu bền xong
 let camExposureTimer = null, camSuppressFocusUntil = 0;
 function camSessionItems() {
   return camSessionIds.map(id => state.staged.find(it => it.id === id)).filter(Boolean);
@@ -4088,8 +4101,13 @@ function renderCamStrip() {
   const latest = items[items.length - 1];
   // Kiểu iPhone: chỉ ảnh gần nhất ở góc trái nút chụp, chạm xem lớn,
   // nút × nhỏ xoá có Hoàn tác; xoá xong ảnh trước đó thành ảnh gần nhất.
+  const saveState = latest ? camSaveState.get(latest.id) : '';
+  const badge = saveState === 'saved'
+    ? '<span class="cam-thumb-badge saved" aria-label="Đã lưu">✓</span>'
+    : saveState === 'error'
+      ? '<span class="cam-thumb-badge error" aria-label="Chưa lưu được">!</span>' : '';
   strip.innerHTML = latest
-    ? `<div class="cam-thumb${isPendingDelete('staged', latest.id) ? ' delete-leaving' : ''}" data-id="${latest.id}"><img class="thumb-blur" src="${latest.previewUrl}" alt=""><button type="button" class="cam-thumb-del" data-id="${latest.id}" aria-label="Xoá tấm gần nhất">${trashIcon()}</button></div>`
+    ? `<div class="cam-thumb${isPendingDelete('staged', latest.id) ? ' delete-leaving' : ''}" data-id="${latest.id}"><img class="thumb-blur" src="${latest.previewUrl}" alt="">${badge}<button type="button" class="cam-thumb-del" data-id="${latest.id}" aria-label="Xoá tấm gần nhất">${trashIcon()}</button></div>`
     : '<div class="cam-thumb cam-thumb-empty" aria-hidden="true"></div>';
   updateCamHeader();
 }
@@ -4348,7 +4366,10 @@ async function capturePhoto() {
       [new File([blob], name, { type: 'image/jpeg', lastModified: now.getTime() })],
       { quiet: true });
     const addedItem = state.staged.find(it => !beforeIds.has(it.id));
-    if (addedItem) camSessionIds.push(addedItem.id);
+    if (addedItem) {
+      camSessionIds.push(addedItem.id);
+      camSaveState.set(addedItem.id, result && result.draftFailures ? 'error' : 'saved');
+    }
     renderCamStrip();
     if (addedItem) flyThumbToStrip(addedItem);
     setCamSaved(result && result.draftFailures
@@ -4619,6 +4640,9 @@ function flyThumbToStrip(item) {
     const img = document.createElement('img');
     img.src = item.previewUrl;
     img.className = 'fly-thumb';
+    const queueIndex = layer.querySelectorAll('.fly-thumb').length;
+    img.style.transitionDelay = (queueIndex * 90) + 'ms';
+    img.style.zIndex = String(10 - queueIndex);
     img.style.left = (from.left + from.width / 2 - 29) + 'px';
     img.style.top = (from.top + from.height / 2 - 29) + 'px';
     layer.appendChild(img);
@@ -4626,7 +4650,7 @@ function flyThumbToStrip(item) {
       img.style.transform = `translate(${to.left + to.width / 2 - 29 - (from.left + from.width / 2 - 29)}px,${to.top + to.height / 2 - 29 - (from.top + from.height / 2 - 29)}px) scale(.82)`;
       img.style.opacity = '.25';
     });
-    setTimeout(() => img.remove(), 620);
+    setTimeout(() => img.remove(), 620 + queueIndex * 90);
   } catch (_) {}
 }
 

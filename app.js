@@ -3242,6 +3242,7 @@ function renderStaged() {
     <div class="staged ${it.selected ? 'selected' : 'unselected'}${isPendingDelete('staged', it.id) ? ' delete-leaving' : ''}" data-id="${it.id}" role="button" tabindex="0" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại trong nháp. Chạm để chọn'}">
       ${it.isVideo ? `<video class="thumb-blur" src="${it.previewUrl}" muted playsinline preload="metadata"></video><span class="vid-chip">${lineIcon('play')}${it.recovered ? 'VIDEO KHÔI PHỤC' : 'VIDEO'}</span>` : `<img class="thumb-blur" src="${it.previewUrl}" alt="" loading="lazy" decoding="async">`}
       <button type="button" class="pick" data-id="${it.id}" aria-pressed="${it.selected ? 'true' : 'false'}" aria-label="${it.selected ? 'Đã chọn, sẽ gửi. Chạm để bỏ chọn' : 'Chưa chọn, giữ lại. Chạm để chọn'}">${it.selected ? '✓' : ''}</button>
+      ${it.draftError ? '<span class="draft-error-chip" aria-label="Chưa lưu bền được">! CHƯA LƯU BỀN</span>' : ''}
       <span class="cat-chip">${escapeHtmlPhone([it.projectCode, it.categoryName || 'Chưa chọn hạng mục'].filter(Boolean).join(' · '))}</span>
     </div>`).join('');
 }
@@ -3314,6 +3315,7 @@ async function addPhotos(files, opts) {
       await persistDraft(it);
     } catch (err) {
       draftFailures += 1;
+      it.draftError = true;
       toast(`Không lưu được nháp ${name} vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Đừng đóng app, hãy bấm Gửi ngay.`, 10000);
     }
     added += 1;
@@ -3787,11 +3789,12 @@ let recStream = null, recRecorder = null, recTimer = null, recStart = 0;
 let recSession = null, recSeq = 0, recWriteChain = Promise.resolve();
 let recRamFallback = [], recCancelled = false, recStopping = false, recStarting = false;
 let recStopPromise = null, recStopResolve = null;
+let camSessionToken = 0; // đổi mỗi lần mở/đóng camera: lưu nền xong không đụng phiên mới
 let lastFinishedCamItemId = '';
 async function openRecorder() {
   // Một màn hình camera kính duy nhất: nút Quay video mở chế độ Video.
   // Cơ chế ghi chunk IndexedDB/cứu quay dở giữ nguyên bên dưới.
-  if (recStopping || recStarting) return;
+  if (recStarting) return;
   openCamera('video');
 }
 function closeRecorderUI() {
@@ -3882,6 +3885,7 @@ function cancelRecorder() {
   if (recRecorder && recRecorder.state === 'recording') {
     recCancelled = true;
     recStopping = true;
+    closeRecorderUI();
     try { recRecorder.stop(); } catch (err) {
       recCancelled = false; recStopping = false; recRecorder = null; recSession = null;
       if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
@@ -3892,20 +3896,21 @@ function cancelRecorder() {
   }
   closeRecorderUI();
 }
-// v48: dừng quay và chờ lưu xong hẳn. Mọi đường thoát (Xong, ×, đổi
-// chế độ) đều đi qua đây: tự dừng + lưu video rồi mới thoát, không
-// toast chặn, không kẹt. Huỷ quay là đường duy nhất bỏ video.
-function stopRecordingAndWait() {
+// v49: dừng quay và lưu NỀN. Ấn ×/Xong là thoát màn camera ngay,
+// không chờ lưu; video tự vào nháp/Hàng chờ khi lưu xong, lỗi lưu
+// hiện cảnh báo ở Hàng chờ. Huỷ quay là đường duy nhất bỏ video.
+function stopRecordingInBackground() {
   if (!recRecorder || (recRecorder.state !== 'recording' && !recStopping)) {
     return Promise.resolve();
   }
   const wait = recStopPromise || Promise.resolve();
   if (recRecorder.state === 'recording' && !recStopping) {
     recStopping = true;
-    try { recRecorder.stop(); } catch (_) { recStopping = false; return Promise.resolve(); }
+    try { recRecorder.stop(); } catch (_) { recStopping = false; }
   }
-  // Chờ tối đa 20 giây: lưu lỗi/chậm cũng không khoá màn hình mãi.
-  return Promise.race([wait, new Promise(r => setTimeout(r, 20000))]);
+  // Nút vuông/Huỷ quay/REC tắt ngay, không trạng thái nửa vời.
+  closeRecorderUI();
+  return wait;
 }
 function flushRecordingChunk() {
   // Trang sắp ẩn/đóng: xả chunk cuối xuống máy nếu làm được.
@@ -3952,13 +3957,17 @@ function updateRecSizeUI(session) {
 async function toggleRecording() {
   if (recRecorder && recRecorder.state === 'recording') {
     recStopping = true;
+    closeRecorderUI();
+    setCamSaved('Đang lưu video…', 20000);
     try { recRecorder.stop(); } catch (err) {
       recStopping = false;
+      setCamSaved('');
       toast('Chưa dừng quay được: ' + ((err && err.message) || err), 9000);
     }
     return;
   }
-  if (recStopping || recStarting) return;
+  if (recStopping) { toast('Video trước đang lưu nền, anh đợi vài giây rồi quay tiếp nhé.', 5000); return; }
+  if (recStarting) return;
   if (!camStream) { toast('Camera chưa sẵn sàng.'); return; }
   recStream = camStream;
   recStarting = true;
@@ -3976,6 +3985,7 @@ async function toggleRecording() {
       audioBitrateForMode(audioMode)) / 8)
   };
   const session = recSession;
+  const camTokenAtStart = camSessionToken;
   recSeq = 0; recRamFallback = []; recCancelled = false;
   recWarned100 = false; recWarned200 = false;
   recWriteChain = Promise.resolve();
@@ -4026,14 +4036,23 @@ async function toggleRecording() {
           lastFinishedCamItemId = '';
           const ok = await finishRecording(session, false);
           const vidItem = state.staged.find(it => it.id === lastFinishedCamItemId);
-          if (vidItem && !camSessionIds.includes(vidItem.id)) camSessionIds.push(vidItem.id);
-          if (vidItem) { renderCamStrip(); flyThumbToStrip(vidItem); }
+          // Đã thoát camera (×/Xong) hoặc đã mở phiên mới: lưu nền xong
+          // chỉ cập nhật Hàng chờ, không kéo thumbnail/đếm vào phiên mới.
+          const camStillHere = camTokenAtStart === camSessionToken && !$('camera').hidden;
+          if (vidItem && camStillHere) {
+            if (!camSessionIds.includes(vidItem.id)) camSessionIds.push(vidItem.id);
+            renderCamStrip(); flyThumbToStrip(vidItem);
+          }
+          renderStaged();
           if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
           if (ok === true) {
-            setCamSaved('✓ Đã lưu video vào nháp', 3500);
+            if (camStillHere) setCamSaved('✓ Đã lưu video vào nháp', 3500);
+            else toast('✓ Đã lưu video vào Hàng chờ.', 4000);
           } else if (ok === 'empty') {
+            if (camStillHere) setCamSaved('');
             toast('Video vừa quay không có dữ liệu nên chưa lưu được.', 9000);
           } else {
+            if (camStillHere) setCamSaved('');
             toast('Video đã quay được giữ trong máy nhưng chưa đưa vào nháp được. Mở lại app để khôi phục, đừng xoá app.', 10000);
           }
         }
@@ -4192,23 +4211,21 @@ function keepCameraSessionBriefly() {
 function isRecordingNow() {
   return Boolean(recRecorder && recRecorder.state === 'recording');
 }
-let camClosing = false;
-async function closeCamera(keepSession) {
-  if (camClosing) return;
-  if (isRecordingNow() || recStopping) {
-    // Đang quay mà bấm Xong/×: tự dừng, lưu video vào nháp rồi thoát.
-    // Không mất video, không toast chặn. Huỷ quay mới là bỏ video.
-    camClosing = true;
-    try {
-      setCamSaved('Đang lưu video…');
-      await stopRecordingAndWait();
-    } finally { camClosing = false; }
-  }
-  if (keepSession === false) stopCameraStream();
+function closeCamera(keepSession) {
+  // v49: đang quay mà ấn ×/Xong là thoát NGAY về màn Chụp, video dừng
+  // và lưu nền vào Hàng chờ. Không chờ lưu, không đổi chế độ, không kẹt.
+  const savingInBackground = isRecordingNow() || recStopping;
+  if (savingInBackground) stopRecordingInBackground();
+  camSessionToken += 1;
+  setCamSaved('');
+  closeRecorderUI();
+  // Đang lưu nền thì giữ stream sống tới khi máy quay xả xong chunk cuối,
+  // kể cả đường camera gốc/thư viện; hết 90 giây tự tắt như phiên thường.
+  if (keepSession === false && !savingInBackground) stopCameraStream();
   else keepCameraSessionBriefly();
   $('camera').hidden = true;
-  const n = camSessionItems().length;
   renderStaged();
+  if (savingInBackground) toast('Đang lưu video nền vào Hàng chờ…', 4000);
 }
 function showCamError(msg) {
   $('cam-error-text').textContent = msg;
@@ -4331,26 +4348,34 @@ function setCamModeUI(mode) {
 async function switchCamMode(mode) {
   const next = mode === 'video' ? 'video' : 'photo';
   if (next === camMode) return;
-  if (isRecordingNow() || recStopping) {
-    setCamSaved('Đang lưu video…');
-    await stopRecordingAndWait();
-  }
+  const token = camSessionToken;
+  // Đang quay mà đổi VIDEO/ẢNH: dừng + lưu nền, giao diện đổi ngay sang
+  // chế độ mới (nút tròn, hết Huỷ quay), không trạng thái nửa vời.
+  const saving = (isRecordingNow() || recStopping) ? stopRecordingInBackground() : null;
   setCamModeUI(next);
+  if (saving) setCamSaved('Đang lưu video nền…', 20000);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
+  if (saving) await saving;
+  // Anh đã đóng/mở lại camera trong lúc lưu nền: không tự mở stream nữa.
+  if (token !== camSessionToken || $('camera').hidden || camMode !== next) return;
   setCamSaved('Đang mở camera…');
   try {
     await startCamStream(next);
+    if (token !== camSessionToken || $('camera').hidden) return;
     $('cam-error').hidden = true;
     $('cam-shutter').disabled = false;
     setCamModeUI(next);
   } catch (err) {
+    if (token !== camSessionToken || $('camera').hidden) return;
     showCamError('Không mở được camera ' + (next === 'video' ? 'quay video' : 'chụp ảnh') +
       ' (' + ((err && err.message) || err) + '). Anh dùng Camera iPhone gốc hoặc chọn từ thư viện nhé.');
   }
 }
 async function openCamera(mode) {
   if (camOpening || !$('camera').hidden) return;
+  camSessionToken += 1;
   camSessionIds = [];
+  closeRecorderUI();
   $('camera').hidden = false;
   setCamModeUI(mode || 'photo');
   $('cam-error').hidden = true;

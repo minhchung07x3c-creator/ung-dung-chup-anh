@@ -1908,3 +1908,6 @@ html[data-theme="dark"] body:has(#tab-buildflow:not([hidden]))::after{
 
 /* v48: toast không khoá thao tác, chỉ dấu ×/nút trong toast bấm được */
 .toast-close,.toast-undo{pointer-events:auto}
+
+/* v49: cảnh báo nháp chưa lưu bền ở Hàng chờ (lưu nền lỗi) */
+.staged .draft-error-chip{position:absolute;right:34px;top:6px;background:#b45309;color:#fff;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;z-index:2;white-space:nowrap}

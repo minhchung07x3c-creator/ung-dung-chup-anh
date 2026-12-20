@@ -3786,10 +3786,14 @@ function bindVideoQuality() {
 // Mỗi chunk 1 giây được ghi ngay xuống IndexedDB: app bị đóng/hết pin giữa
 // lúc quay thì mở lại vẫn cứu được phần đã quay thành "video khôi phục".
 let recStream = null, recRecorder = null, recTimer = null, recStart = 0;
-let recSession = null, recSeq = 0, recWriteChain = Promise.resolve();
-let recRamFallback = [], recCancelled = false, recStopping = false, recStarting = false;
-let recStopPromise = null, recStopResolve = null;
+let recSession = null, recJob = null, recStarting = false;
+// v50: mỗi lượt quay là một "job" riêng (session/chunk/lưu nền tách hẳn).
+// Dừng quay là job cũ tự lưu nền xếp hàng, nút quay sẵn sàng quay video
+// mới ngay, không còn bị chặn chờ video trước lưu xong.
+const recBackgroundJobs = new Set();
+let recFinishChain = Promise.resolve(); // ghép file + đưa vào nháp xếp hàng, không trộn file
 let camSessionToken = 0; // đổi mỗi lần mở/đóng camera: lưu nền xong không đụng phiên mới
+let camGuideUntil = 0; // dòng báo hướng dẫn đang hiện: ✓ lưu xong không đè mất
 let lastFinishedCamItemId = '';
 async function openRecorder() {
   // Một màn hình camera kính duy nhất: nút Quay video mở chế độ Video.
@@ -3817,12 +3821,12 @@ async function deleteRecordingSession(sessionId) {
   }
   await idbDelete('recordings', sessionId).catch(() => {});
 }
-async function assembleRecording(session) {
+async function assembleRecording(session, ramFallback) {
   const chunks = (await idbAll('recChunks'))
     .filter(c => c.sessionId === session.id)
     .map(c => ({ seq: c.seq, data: c.data }));
-  if (recSession && recSession.id === session.id && recRamFallback.length) {
-    for (const entry of recRamFallback) {
+  if (ramFallback && ramFallback.length) {
+    for (const entry of ramFallback) {
       // Chunk giữ RAM kèm số thứ tự thật, ghép đúng vị trí trong video.
       if (entry && typeof entry.seq === 'number') {
         chunks.push({ seq: entry.seq, data: entry.blob });
@@ -3836,8 +3840,8 @@ async function assembleRecording(session) {
   if (!parts.length) return null;
   return new Blob(parts, { type: session.mime || 'video/mp4' });
 }
-async function finishRecording(session, recovered) {
-  const blob = await assembleRecording(session);
+async function finishRecording(session, recovered, ramFallback, out) {
+  const blob = await assembleRecording(session, ramFallback);
   if (!blob || !blob.size) { await deleteRecordingSession(session.id); return 'empty'; }
   const ext = (session.mime || '').includes('webm') ? 'webm' : 'mp4';
   const stamp = new Date(session.startedAt || Date.now()).toISOString()
@@ -3857,6 +3861,7 @@ async function finishRecording(session, recovered) {
   if (addedItem) {
     camSaveState.set(addedItem.id, result && result.draftFailures ? 'error' : 'saved');
     lastFinishedCamItemId = addedItem.id;
+    if (out) out.itemId = addedItem.id;
   }
   if (state.staged.length > before && result && !result.draftFailures) {
     await deleteRecordingSession(session.id);
@@ -3870,6 +3875,7 @@ async function recoverRecordings() {
     const sessions = await idbAll('recordings');
     for (const session of sessions) {
       if (recSession && session.id === recSession.id) continue;
+      if ([...recBackgroundJobs].some(j => j.session.id === session.id)) continue;
       const ok = await finishRecording(session, true);
       if (ok === true) {
         toast('Đã khôi phục một video quay dở vào nháp.', 8000);
@@ -3881,36 +3887,43 @@ async function recoverRecordings() {
     toast('Không kiểm tra được video quay dở đã lưu: ' + ((err && err.message) || err), 10000);
   }
 }
+// Tách job đang quay khỏi trạng thái hiện tại: giao diện về nút tròn
+// ngay, job cũ tự chốt file/lưu nền, quay video mới không phải chờ.
+function detachRecordingJob(job) {
+  if (recJob === job) { recJob = null; recRecorder = null; recSession = null; }
+  if (job.timer) { clearInterval(job.timer); job.timer = null; }
+  if (recTimer && recJob === null) { /* timer của job đã tách ở trên */ }
+}
+function stopRecordingJob(job, cancelled) {
+  if (!job || job.stopping) return job ? job.stopPromise : Promise.resolve();
+  job.cancelled = Boolean(cancelled);
+  job.stopping = true;
+  recBackgroundJobs.add(job);
+  detachRecordingJob(job);
+  closeRecorderUI();
+  try { job.recorder.stop(); } catch (err) {
+    job.stopping = false;
+    recBackgroundJobs.delete(job);
+    if (!recJob) { recJob = job; recRecorder = job.recorder; recSession = job.session; }
+    toast('Chưa dừng quay được: ' + ((err && err.message) || err), 9000);
+  }
+  return job.stopPromise;
+}
 function cancelRecorder() {
-  if (recRecorder && recRecorder.state === 'recording') {
-    recCancelled = true;
-    recStopping = true;
-    closeRecorderUI();
-    try { recRecorder.stop(); } catch (err) {
-      recCancelled = false; recStopping = false; recRecorder = null; recSession = null;
-      if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
-      closeRecorderUI();
-      toast('Chưa huỷ quay được: ' + ((err && err.message) || err), 9000);
-    }
+  if (recJob && recRecorder && recRecorder.state === 'recording') {
+    stopRecordingJob(recJob, true);
     return;
   }
   closeRecorderUI();
 }
-// v49: dừng quay và lưu NỀN. Ấn ×/Xong là thoát màn camera ngay,
+// v49/v50: dừng quay và lưu NỀN. Ấn ×/Xong là thoát màn camera ngay,
 // không chờ lưu; video tự vào nháp/Hàng chờ khi lưu xong, lỗi lưu
 // hiện cảnh báo ở Hàng chờ. Huỷ quay là đường duy nhất bỏ video.
 function stopRecordingInBackground() {
-  if (!recRecorder || (recRecorder.state !== 'recording' && !recStopping)) {
-    return Promise.resolve();
+  if (recJob && recRecorder && recRecorder.state === 'recording') {
+    return stopRecordingJob(recJob, false);
   }
-  const wait = recStopPromise || Promise.resolve();
-  if (recRecorder.state === 'recording' && !recStopping) {
-    recStopping = true;
-    try { recRecorder.stop(); } catch (_) { recStopping = false; }
-  }
-  // Nút vuông/Huỷ quay/REC tắt ngay, không trạng thái nửa vời.
-  closeRecorderUI();
-  return wait;
+  return Promise.resolve();
 }
 function flushRecordingChunk() {
   // Trang sắp ẩn/đóng: xả chunk cuối xuống máy nếu làm được.
@@ -3920,13 +3933,15 @@ function flushRecordingChunk() {
 }
 let recWarned100 = false, recWarned200 = false;
 function updateRecSizeUI(session) {
+  // Job cũ lưu nền không được ghi đè REC/dung lượng của lượt quay mới.
+  if (session && recSession && session.id !== recSession.id) return;
   let bytes = session ? (session.bytes || 0) : 0;
   // v48: iPhone có thể giữ chunk trong máy quay, không xả ra từng giây
   // nên bytes đứng 0,0 MB dù đã quay 15 giây. Chưa có chunk thật thì
   // hiện dung lượng ước tính theo bitrate (~), có chunk thật thì hiện thật.
   let estimated = false;
-  if (session && !(session.chunkCount > 0) && session.estBytesPerSec && recStart) {
-    bytes = Math.round(session.estBytesPerSec * Math.max(0, (Date.now() - recStart) / 1000));
+  if (session && !(session.chunkCount > 0) && session.estBytesPerSec && session.startedAt) {
+    bytes = Math.round(session.estBytesPerSec * Math.max(0, (Date.now() - session.startedAt) / 1000));
     estimated = bytes > 0;
   }
   const mb = bytes / 1048576;
@@ -3955,18 +3970,15 @@ function updateRecSizeUI(session) {
   if (info) info.dataset.level = level;
 }
 async function toggleRecording() {
-  if (recRecorder && recRecorder.state === 'recording') {
-    recStopping = true;
-    closeRecorderUI();
-    setCamSaved('Đang lưu video…', 20000);
-    try { recRecorder.stop(); } catch (err) {
-      recStopping = false;
-      setCamSaved('');
-      toast('Chưa dừng quay được: ' + ((err && err.message) || err), 9000);
-    }
+  if (recJob && recRecorder && recRecorder.state === 'recording') {
+    // Nút vuông là nút dừng hợp lệ: dừng + lưu nền, ở lại camera sẵn
+    // sàng quay video khác ngay. Kèm dòng báo nhỏ không chặn đúng câu
+    // anh chốt, thay cho lỗi/kẹt khi ấn quay tiếp lúc đang quay.
+    stopRecordingJob(recJob, false);
+    camGuideUntil = Date.now() + 5000;
+    setCamSaved('Đang quay mà anh, hãy ấn Xong để quay tiếp video khác nhé', 5000);
     return;
   }
-  if (recStopping) { toast('Video trước đang lưu nền, anh đợi vài giây rồi quay tiếp nhé.', 5000); return; }
   if (recStarting) return;
   if (!camStream) { toast('Camera chưa sẵn sàng.'); return; }
   recStream = camStream;
@@ -3976,7 +3988,7 @@ async function toggleRecording() {
   const proj = selectedProject();
   const cat = categoriesOf(proj ? proj.code : '')
     .find(c => c.id === $('category-select').value);
-  recSession = {
+  const session = {
     id: uid(), startedAt: Date.now(), mime: mime || 'video/mp4', status: 'recording',
     projectCode: proj ? proj.code : '', projectName: proj ? proj.name : '',
     categoryId: cat ? cat.id : '', categoryName: cat ? cat.name : '',
@@ -3984,24 +3996,30 @@ async function toggleRecording() {
     estBytesPerSec: Math.round((VIDEO_QUALITIES[videoQuality].videoBitsPerSecond +
       audioBitrateForMode(audioMode)) / 8)
   };
-  const session = recSession;
-  const camTokenAtStart = camSessionToken;
-  recSeq = 0; recRamFallback = []; recCancelled = false;
+  // Job riêng cho lượt quay này: video trước còn lưu nền cũng không
+  // chặn/chạm vào chunk, đếm, thumbnail của lượt quay mới.
+  const job = {
+    session, recorder: null, seq: 0, writeChain: Promise.resolve(),
+    ramFallback: [], cancelled: false, stopping: false, timer: null,
+    camToken: camSessionToken, stopPromise: null, stopResolve: null
+  };
+  job.stopPromise = new Promise(r => { job.stopResolve = r; });
+  recJob = job; recSession = session;
   recWarned100 = false; recWarned200 = false;
-  recWriteChain = Promise.resolve();
   try {
     try {
       await idbPut('recordings', session);
     } catch (err) {
       toast(`Không lưu được phiên quay vào máy (${(err && err.name) || 'lỗi bộ nhớ'}). Video vẫn quay được nhưng đóng app giữa chừng có thể mất.`, 10000);
     }
-    recRecorder = new MediaRecorder(recStream,
+    const recorder = new MediaRecorder(recStream,
       recorderOptionsForMode(mime, audioMode, recStream.getAudioTracks().length > 0, videoQuality));
-    recRecorder.ondataavailable = (e) => {
+    job.recorder = recorder; recRecorder = recorder;
+    recorder.ondataavailable = (e) => {
       if (!e.data || !e.data.size) return;
-      const seq = recSeq++;
+      const seq = job.seq++;
       const blob = e.data;
-      recWriteChain = recWriteChain.then(async () => {
+      job.writeChain = job.writeChain.then(async () => {
         try {
           const data = await blob.arrayBuffer();
           await idbPut('recChunks', {
@@ -4013,7 +4031,7 @@ async function toggleRecording() {
           updateRecSizeUI(session);
           await idbPut('recordings', session).catch(() => {});
         } catch (err) {
-          recRamFallback.push({ seq, blob });
+          job.ramFallback.push({ seq, blob });
           session.chunkCount = Math.max(session.chunkCount || 0, seq + 1);
           session.bytes = (session.bytes || 0) + blob.size;
           updateRecSizeUI(session);
@@ -4021,38 +4039,50 @@ async function toggleRecording() {
         }
       });
     };
-    recRecorder.onerror = (e) => {
+    recorder.onerror = (e) => {
       toast('Quay video lỗi: ' + ((e && e.error && e.error.message) || 'lỗi không rõ') +
         '. Phần đã quay vẫn giữ trong máy.', 10000);
     };
-    recRecorder.onstop = async () => {
-      const wasCancelled = recCancelled;
+    recorder.onstop = async () => {
       try {
-        closeRecorderUI();
-        await recWriteChain.catch(() => {});
-        if (wasCancelled) {
+        if (!isRecordingNow()) closeRecorderUI();
+        await job.writeChain.catch(() => {});
+        if (job.cancelled) {
           await deleteRecordingSession(session.id);
         } else {
-          lastFinishedCamItemId = '';
-          const ok = await finishRecording(session, false);
-          const vidItem = state.staged.find(it => it.id === lastFinishedCamItemId);
+          const out = {};
+          const finish = () => finishRecording(session, false, job.ramFallback, out);
+          recFinishChain = recFinishChain.then(finish, finish);
+          const ok = await recFinishChain;
+          const vidItem = state.staged.find(it => it.id === out.itemId);
           // Đã thoát camera (×/Xong) hoặc đã mở phiên mới: lưu nền xong
           // chỉ cập nhật Hàng chờ, không kéo thumbnail/đếm vào phiên mới.
-          const camStillHere = camTokenAtStart === camSessionToken && !$('camera').hidden;
+          const camStillHere = job.camToken === camSessionToken && !$('camera').hidden;
           if (vidItem && camStillHere) {
             if (!camSessionIds.includes(vidItem.id)) camSessionIds.push(vidItem.id);
-            renderCamStrip(); flyThumbToStrip(vidItem);
+            renderCamStrip();
+            if (!isRecordingNow()) flyThumbToStrip(vidItem);
           }
           renderStaged();
           if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
           if (ok === true) {
-            if (camStillHere) setCamSaved('✓ Đã lưu video vào nháp', 3500);
-            else toast('✓ Đã lưu video vào Hàng chờ.', 4000);
+            if (camStillHere && !isRecordingNow()) {
+              const guideLeft = camGuideUntil - Date.now();
+              if (guideLeft > 0) {
+                const token = camSessionToken;
+                setTimeout(() => {
+                  if (token === camSessionToken && !$('camera').hidden && !isRecordingNow()) {
+                    setCamSaved('✓ Đã lưu video vào nháp', 3500);
+                  }
+                }, guideLeft);
+              } else setCamSaved('✓ Đã lưu video vào nháp', 3500);
+            }
+            else if (!camStillHere) toast('✓ Đã lưu video vào Hàng chờ.', 4000);
           } else if (ok === 'empty') {
-            if (camStillHere) setCamSaved('');
+            if (camStillHere && !isRecordingNow()) setCamSaved('');
             toast('Video vừa quay không có dữ liệu nên chưa lưu được.', 9000);
           } else {
-            if (camStillHere) setCamSaved('');
+            if (camStillHere && !isRecordingNow()) setCamSaved('');
             toast('Video đã quay được giữ trong máy nhưng chưa đưa vào nháp được. Mở lại app để khôi phục, đừng xoá app.', 10000);
           }
         }
@@ -4060,20 +4090,17 @@ async function toggleRecording() {
         toast('Chưa xử lý xong video vừa quay: ' + ((err && err.message) || err) +
           '. Phần đã quay vẫn giữ trong máy, mở lại app để khôi phục.', 10000);
       } finally {
-        recCancelled = false; recStopping = false; recStarting = false;
-        if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
-        if (recSession && recSession.id === session.id) recSession = null;
-        recRecorder = null; recRamFallback = [];
+        recBackgroundJobs.delete(job);
+        if (recJob === job) { recJob = null; recRecorder = null; recSession = null; }
+        if (job.stopResolve) { job.stopResolve(); job.stopResolve = null; }
         updateFxMode();
       }
     };
-    recStopPromise = new Promise(r => { recStopResolve = r; });
-    recRecorder.start(1000);
+    recorder.start(1000);
   } catch (err) {
-    if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
-    recRecorder = null;
-    if (recSession && recSession.id === session.id) recSession = null;
-    recRamFallback = [];
+    recBackgroundJobs.delete(job);
+    if (recJob === job) { recJob = null; recRecorder = null; recSession = null; }
+    if (job.stopResolve) { job.stopResolve(); job.stopResolve = null; }
     await deleteRecordingSession(session.id).catch(() => {});
     closeRecorderUI();
     toast('Chưa bắt đầu quay được: ' + ((err && err.message) || err), 10000);
@@ -4090,17 +4117,19 @@ async function toggleRecording() {
   const lensSub = document.querySelector('.capture-video .capture-action-sub');
   if (lensSub) lensSub.textContent = 'Đang ghi hình · chạm để dừng';
   let recFlushTick = 0;
-  recTimer = setInterval(() => {
+  job.timer = setInterval(() => {
+    if (recJob !== job) return;
     // Mỗi ~4 giây xin máy quay xả chunk xuống máy: dung lượng thật cập
     // nhật và quay dở cứu được nhiều hơn nếu app bị đóng giữa chừng.
-    if (++recFlushTick % 8 === 0 && recRecorder && recRecorder.state === 'recording') {
-      try { recRecorder.requestData(); } catch (_) {}
+    if (++recFlushTick % 8 === 0 && job.recorder && job.recorder.state === 'recording') {
+      try { job.recorder.requestData(); } catch (_) {}
     }
-    const sec = Math.floor((Date.now() - recStart) / 1000);
+    const sec = Math.floor((Date.now() - session.startedAt) / 1000);
     const mmss = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
     $('cam-rec-time').textContent = mmss;
     updateRecSizeUI(session);
   }, 500);
+  recTimer = job.timer;
 }
 
 // ---------- Camera A iPhone Pro full chiều cao ----------
@@ -4214,7 +4243,7 @@ function isRecordingNow() {
 function closeCamera(keepSession) {
   // v49: đang quay mà ấn ×/Xong là thoát NGAY về màn Chụp, video dừng
   // và lưu nền vào Hàng chờ. Không chờ lưu, không đổi chế độ, không kẹt.
-  const savingInBackground = isRecordingNow() || recStopping;
+  const savingInBackground = isRecordingNow();
   if (savingInBackground) stopRecordingInBackground();
   camSessionToken += 1;
   setCamSaved('');
@@ -4351,7 +4380,11 @@ async function switchCamMode(mode) {
   const token = camSessionToken;
   // Đang quay mà đổi VIDEO/ẢNH: dừng + lưu nền, giao diện đổi ngay sang
   // chế độ mới (nút tròn, hết Huỷ quay), không trạng thái nửa vời.
-  const saving = (isRecordingNow() || recStopping) ? stopRecordingInBackground() : null;
+  if (isRecordingNow()) stopRecordingInBackground();
+  // Đổi chế độ phải đổi stream: chờ các job lưu nền chốt file xong mới
+  // tắt stream cũ, giao diện vẫn đổi ngay, không trạng thái nửa vời.
+  const saving = recBackgroundJobs.size
+    ? Promise.all([...recBackgroundJobs].map(j => j.stopPromise)) : null;
   setCamModeUI(next);
   if (saving) setCamSaved('Đang lưu video nền…', 20000);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;

@@ -340,7 +340,7 @@ html[data-theme="dark"] .draft-cloud.saved{color:#4ade80}
 /* Toast xếp lớp + hoàn tác */
 #toast-stack{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom) + 14px);z-index:70;
   display:grid;gap:7px;justify-items:center;pointer-events:none}
-.toast-item{pointer-events:auto;max-width:520px;width:100%;display:flex;align-items:center;gap:10px;
+.toast-item{pointer-events:none;max-width:520px;width:100%;display:flex;align-items:center;gap:10px;
   border-radius:15px;padding:11px 13px;background:rgba(15,23,42,.93);color:#fff;font-size:13px;font-weight:700;
   line-height:1.4;box-shadow:0 14px 30px rgba(2,6,23,.42);border:1px solid rgba(255,255,255,.18);
   animation:toastin .3s cubic-bezier(.34,1.45,.5,1)}
@@ -1905,3 +1905,6 @@ html[data-theme="dark"] body:has(#tab-buildflow:not([hidden]))::after{
 .cam-thumb-badge.error{background:#dc2626}
 @keyframes cam-badge-pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
 @media (prefers-reduced-motion:reduce){.cam-thumb-badge{animation:none}}
+
+/* v48: toast không khoá thao tác, chỉ dấu ×/nút trong toast bấm được */
+.toast-close,.toast-undo{pointer-events:auto}

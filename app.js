@@ -3786,6 +3786,7 @@ function bindVideoQuality() {
 let recStream = null, recRecorder = null, recTimer = null, recStart = 0;
 let recSession = null, recSeq = 0, recWriteChain = Promise.resolve();
 let recRamFallback = [], recCancelled = false, recStopping = false, recStarting = false;
+let recStopPromise = null, recStopResolve = null;
 let lastFinishedCamItemId = '';
 async function openRecorder() {
   // Một màn hình camera kính duy nhất: nút Quay video mở chế độ Video.
@@ -3883,12 +3884,28 @@ function cancelRecorder() {
     recStopping = true;
     try { recRecorder.stop(); } catch (err) {
       recCancelled = false; recStopping = false; recRecorder = null; recSession = null;
+      if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
       closeRecorderUI();
       toast('Chưa huỷ quay được: ' + ((err && err.message) || err), 9000);
     }
     return;
   }
   closeRecorderUI();
+}
+// v48: dừng quay và chờ lưu xong hẳn. Mọi đường thoát (Xong, ×, đổi
+// chế độ) đều đi qua đây: tự dừng + lưu video rồi mới thoát, không
+// toast chặn, không kẹt. Huỷ quay là đường duy nhất bỏ video.
+function stopRecordingAndWait() {
+  if (!recRecorder || (recRecorder.state !== 'recording' && !recStopping)) {
+    return Promise.resolve();
+  }
+  const wait = recStopPromise || Promise.resolve();
+  if (recRecorder.state === 'recording' && !recStopping) {
+    recStopping = true;
+    try { recRecorder.stop(); } catch (_) { recStopping = false; return Promise.resolve(); }
+  }
+  // Chờ tối đa 20 giây: lưu lỗi/chậm cũng không khoá màn hình mãi.
+  return Promise.race([wait, new Promise(r => setTimeout(r, 20000))]);
 }
 function flushRecordingChunk() {
   // Trang sắp ẩn/đóng: xả chunk cuối xuống máy nếu làm được.
@@ -3898,11 +3915,19 @@ function flushRecordingChunk() {
 }
 let recWarned100 = false, recWarned200 = false;
 function updateRecSizeUI(session) {
-  const bytes = session ? (session.bytes || 0) : 0;
+  let bytes = session ? (session.bytes || 0) : 0;
+  // v48: iPhone có thể giữ chunk trong máy quay, không xả ra từng giây
+  // nên bytes đứng 0,0 MB dù đã quay 15 giây. Chưa có chunk thật thì
+  // hiện dung lượng ước tính theo bitrate (~), có chunk thật thì hiện thật.
+  let estimated = false;
+  if (session && !(session.chunkCount > 0) && session.estBytesPerSec && recStart) {
+    bytes = Math.round(session.estBytesPerSec * Math.max(0, (Date.now() - recStart) / 1000));
+    estimated = bytes > 0;
+  }
   const mb = bytes / 1048576;
   const level = recSizeLevel(bytes);
   const sizeEl = $('cam-rec-size');
-  if (sizeEl) sizeEl.textContent = formatMB(bytes);
+  if (sizeEl) sizeEl.textContent = (estimated ? '~' : '') + formatMB(bytes);
   const bar = $('cam-rec-sizebar');
   const fill = $('cam-rec-sizefill');
   const est = $('cam-rec-estimate');
@@ -3946,7 +3971,9 @@ async function toggleRecording() {
     id: uid(), startedAt: Date.now(), mime: mime || 'video/mp4', status: 'recording',
     projectCode: proj ? proj.code : '', projectName: proj ? proj.name : '',
     categoryId: cat ? cat.id : '', categoryName: cat ? cat.name : '',
-    note: $('note').value.trim(), chunkCount: 0, bytes: 0
+    note: $('note').value.trim(), chunkCount: 0, bytes: 0,
+    estBytesPerSec: Math.round((VIDEO_QUALITIES[videoQuality].videoBitsPerSecond +
+      audioBitrateForMode(audioMode)) / 8)
   };
   const session = recSession;
   recSeq = 0; recRamFallback = []; recCancelled = false;
@@ -4015,13 +4042,16 @@ async function toggleRecording() {
           '. Phần đã quay vẫn giữ trong máy, mở lại app để khôi phục.', 10000);
       } finally {
         recCancelled = false; recStopping = false; recStarting = false;
+        if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
         if (recSession && recSession.id === session.id) recSession = null;
         recRecorder = null; recRamFallback = [];
         updateFxMode();
       }
     };
+    recStopPromise = new Promise(r => { recStopResolve = r; });
     recRecorder.start(1000);
   } catch (err) {
+    if (recStopResolve) { recStopResolve(); recStopResolve = null; recStopPromise = null; }
     recRecorder = null;
     if (recSession && recSession.id === session.id) recSession = null;
     recRamFallback = [];
@@ -4040,7 +4070,13 @@ async function toggleRecording() {
   updateRecSizeUI(session);
   const lensSub = document.querySelector('.capture-video .capture-action-sub');
   if (lensSub) lensSub.textContent = 'Đang ghi hình · chạm để dừng';
+  let recFlushTick = 0;
   recTimer = setInterval(() => {
+    // Mỗi ~4 giây xin máy quay xả chunk xuống máy: dung lượng thật cập
+    // nhật và quay dở cứu được nhiều hơn nếu app bị đóng giữa chừng.
+    if (++recFlushTick % 8 === 0 && recRecorder && recRecorder.state === 'recording') {
+      try { recRecorder.requestData(); } catch (_) {}
+    }
     const sec = Math.floor((Date.now() - recStart) / 1000);
     const mmss = String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0');
     $('cam-rec-time').textContent = mmss;
@@ -4156,10 +4192,17 @@ function keepCameraSessionBriefly() {
 function isRecordingNow() {
   return Boolean(recRecorder && recRecorder.state === 'recording');
 }
-function closeCamera(keepSession) {
+let camClosing = false;
+async function closeCamera(keepSession) {
+  if (camClosing) return;
   if (isRecordingNow() || recStopping) {
-    toast('Đang quay video.');
-    return;
+    // Đang quay mà bấm Xong/×: tự dừng, lưu video vào nháp rồi thoát.
+    // Không mất video, không toast chặn. Huỷ quay mới là bỏ video.
+    camClosing = true;
+    try {
+      setCamSaved('Đang lưu video…');
+      await stopRecordingAndWait();
+    } finally { camClosing = false; }
   }
   if (keepSession === false) stopCameraStream();
   else keepCameraSessionBriefly();
@@ -4289,9 +4332,8 @@ async function switchCamMode(mode) {
   const next = mode === 'video' ? 'video' : 'photo';
   if (next === camMode) return;
   if (isRecordingNow() || recStopping) {
-    toast('Đang quay video.');
-    setCamModeUI(camMode);
-    return;
+    setCamSaved('Đang lưu video…');
+    await stopRecordingAndWait();
   }
   setCamModeUI(next);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
@@ -4669,15 +4711,11 @@ function bindCamera() {
   $('cam-cancel-rec').addEventListener('click', cancelRecorder);
   $('cam-close').addEventListener('click', closeCamera);
   $('cam-done').addEventListener('click', closeCamera);
-  $('cam-native').addEventListener('click', () => {
-    if (isRecordingNow() || recStopping) {
-      toast('Đang quay video.');
-      return;
-    }
-    closeCamera(false); $('camera-input').click();
+  $('cam-native').addEventListener('click', async () => {
+    await closeCamera(false); $('camera-input').click();
   });
-  $('cam-fallback-native').addEventListener('click', () => { closeCamera(false); $('camera-input').click(); });
-  $('cam-fallback-gallery').addEventListener('click', () => { closeCamera(false); $('gallery-input').click(); });
+  $('cam-fallback-native').addEventListener('click', async () => { await closeCamera(false); $('camera-input').click(); });
+  $('cam-fallback-gallery').addEventListener('click', async () => { await closeCamera(false); $('gallery-input').click(); });
   $('cam-strip').addEventListener('click', async (e) => {
     const del = e.target.closest('.cam-thumb-del');
     if (del) {

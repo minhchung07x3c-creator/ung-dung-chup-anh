@@ -1051,14 +1051,14 @@ function updateFxMode() {
   document.body.classList.toggle('is-recording', recording);
 }
 function setTab(name) {
-  state.tab = ['capture', 'queue', 'history', 'buildflow'].includes(name) ? name : 'capture';
+  state.tab = ['capture', 'diary', 'queue', 'history', 'buildflow'].includes(name) ? name : 'capture';
   const nav = $('pill-tabs');
   if (nav) {
     nav.dataset.active = state.tab;
     nav.querySelectorAll('.pill-tab').forEach(b =>
       b.classList.toggle('active', b.dataset.tab === state.tab));
   }
-  const panels = { capture: $('tab-capture'), queue: $('queue-card'), history: $('tab-history'), buildflow: $('tab-buildflow') };
+  const panels = { capture: $('tab-capture'), diary: $('tab-diary'), queue: $('queue-card'), history: $('tab-history'), buildflow: $('tab-buildflow') };
   Object.entries(panels).forEach(([key, el]) => { if (el) el.hidden = key !== state.tab; });
   // Cài đặt/cấu hình nằm ở tab Chụp; tab khác ẩn để gọn.
   const install = $('install-box'); const config = $('config-warn'); const refresh = $('refresh-btn');
@@ -1080,6 +1080,7 @@ function setTab(name) {
     renderSent();
   }
   if (state.tab === 'queue') renderQueue();
+  if (state.tab === 'diary' && window.BFDiary) window.BFDiary.onShow();
   if (state.tab === 'buildflow' && !state.bfLoaded && !state.bfLoading) loadBuildflow(false);
 }
 function celebrateSendDone() {
@@ -1664,6 +1665,33 @@ function xhrPutChunk(sessionUri, bytes, contentRange, mime, onChunkProgress, ite
     xhr.send(bytes || null);
   });
 }
+async function driveUpdateJson(fileId, meta, blob) {
+  const token = await ensureToken(false);
+  const boundary = 'bfph-' + uid().replace(/[^a-zA-Z0-9]/g, '');
+  const metaJson = JSON.stringify({
+    name: meta.name || 'file.json', mimeType: 'application/json',
+    appProperties: meta.appProperties || {}
+  });
+  const body = new Blob([
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metaJson}\r\n` +
+    `--${boundary}\r\nContent-Type: application/json\r\n\r\n`,
+    blob,
+    `\r\n--${boundary}--`
+  ], { type: `multipart/related; boundary=${boundary}` });
+  const res = await fetch(
+    `https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=multipart&fields=id,name,appProperties`,
+    { method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}`,
+        'Content-Type': `multipart/related; boundary=${boundary}` },
+      body });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`; let j = null;
+    try { j = await res.json(); msg = (j.error && j.error.message) || msg; } catch (_) {}
+    if (isAuthFailure(res.status, j)) throw authError();
+    throw new Error('Drive: ' + msg);
+  }
+  return res.json();
+}
 async function driveUploadResumable(item, meta, blob, onProgress) {
   const mime = meta.mimeType || blob.type || 'application/octet-stream';
   const total = blob.size;
@@ -1859,7 +1887,7 @@ async function uploadQueuePhoto(item, onProgress) {
       bfType: 'photo', bfPhotoId: m.photoId, bfProjectCode: m.projectCode,
       bfCategoryId: m.categoryId, bfCategoryName: String(m.categoryName || '').slice(0, 100),
       bfDate: m.date, bfTakenAt: m.takenAt,
-      bfNote: String(m.note || '').slice(0, 100), bfHash: m.hash || '',
+      bfNote: String(m.note || '').slice(0, 100), bfHash: m.hash || '', bfDiaryId: m.diaryId || '',
       bfIsVideo: item.isVideo ? '1' : '0'
     }
   };
@@ -1942,15 +1970,47 @@ async function uploadQueuePhoto(item, onProgress) {
 }
 async function uploadQueueRecord(item) {
   throwIfQueuePaused(item);
-  state.step = 'gửi bản ghi';
-  const existing = await driveFindByAppProp('bfRecordId', item.id, state.inboxId);
-  if (existing.length) return;
-  const byName = await driveFind(item.fileName, state.inboxId, 'application/json');
-  if (byName) return;
+  const isDiary = item.record && item.record.type === 'construction-diary';
+  state.step = isDiary ? 'gửi nhật ký thi công' : 'gửi bản ghi';
   const meta = {
     name: item.fileName, parents: [state.inboxId], mimeType: 'application/json',
-    appProperties: { bfType: 'record', bfRecordId: item.id }
+    appProperties: isDiary ? {
+      bfType: 'diary', bfRecordId: item.id, bfDiaryId: item.id,
+      bfRevision: String(item.record.revision || 1),
+      bfDate: item.record.date || '',
+      bfProjectCode: (item.record.project && item.record.project.code) || ''
+    } : { bfType: 'record', bfRecordId: item.id }
   };
+  const existing = await driveFindByAppProp('bfRecordId', item.id, state.inboxId);
+  const existingFile = existing.find(f => f.appProperties &&
+    f.appProperties.bfType === (isDiary ? 'diary' : 'record')) || existing[0];
+  if (existingFile) {
+    item.driveFileId = existingFile.id;
+    if (!isDiary) { item.fileReady = true; await persistUploadState(item).catch(() => {}); return; }
+    const remoteRevision = Number(existingFile.appProperties &&
+      existingFile.appProperties.bfRevision || 0);
+    if (remoteRevision >= Number(item.record.revision || 1)) {
+      item.fileReady = true;
+      await persistUploadState(item).catch(() => {});
+      return;
+    }
+    const updated = await driveUpdateJson(existingFile.id, meta,
+      new Blob([JSON.stringify(item.record)], { type: 'application/json' }));
+    item.driveFileId = updated.id || existingFile.id;
+    item.fileReady = true;
+    await persistUploadState(item).catch(() => {});
+    return;
+  }
+  const byName = await driveFind(item.fileName, state.inboxId, 'application/json');
+  if (byName && !isDiary) return;
+  if (byName && isDiary) {
+    const updated = await driveUpdateJson(byName.id, meta,
+      new Blob([JSON.stringify(item.record)], { type: 'application/json' }));
+    item.driveFileId = updated.id || byName.id;
+    item.fileReady = true;
+    await persistUploadState(item).catch(() => {});
+    return;
+  }
   if (item.driveFileId && !item.fileReady) {
     await drivePatchFile(item.driveFileId, meta);
     item.fileReady = true;
@@ -2082,6 +2142,14 @@ async function processQueue(force) {
         // Chỉ ghi lịch sử + xoá khỏi máy sau khi Drive xác nhận đủ file và sidecar.
         logSent(item);
         await queueDelete(item.id);
+        try {
+          window.dispatchEvent(new CustomEvent('bf-queue-sent', { detail: {
+            id: item.id, kind: item.kind, recordType: item.recordType || '',
+            diaryId: (item.meta && item.meta.diaryId) ||
+              (item.record && item.record.type === 'construction-diary' ? item.id : ''),
+            driveFileId: item.driveFileId || ''
+          } }));
+        } catch (_) {}
         state.sendDone += 1;
         if (item.kind === 'photo') {
           state.doneRows.push({ id: item.id, label: item.name, size: item.size || 0, at: Date.now() });
@@ -2587,7 +2655,7 @@ function logSent(item) {
   log.unshift({ name: item.name, projectCode: m.projectCode, projectName: m.projectName,
     categoryId: m.categoryId || '', categoryName: m.categoryName, date: m.date,
     sentAt: Date.now(), isVideo: Boolean(item.isVideo),
-    driveFileId: item.driveFileId || '', photoId: m.photoId || '',
+    driveFileId: item.driveFileId || '', photoId: m.photoId || '', diaryId: m.diaryId || '',
     size: item.size || 0, mime: item.mime || m.mime || '',
     batchId: item.batchId || m.batchId || '', durationSec: item.durationSec || m.durationSec || 0 });
   // Mục mới gửi: danh sách Drive của Lịch sử cần tải lại để hiện ngay.
@@ -3106,7 +3174,9 @@ async function renderQueueNow() {
     `<li><div class="q-top"><span class="q-label">✓ ${escapeHtmlPhone(d.label)}</span><span class="st done q-pct">100%</span></div><div class="progress done"><i style="width:100%"></i></div><div class="q-meta">${formatMB(d.size)} · Drive đã xác nhận</div></li>`).join('');
   $('queue-list').innerHTML = doneHtml + items.map(it => {
     const label = it.kind === 'record'
-      ? (it.record.type === 'project'
+      ? (it.record.type === 'construction-diary'
+          ? `Nhật ký thi công ${String(it.record.date || '').split('-').reverse().join('/')} · ${(it.record.project && it.record.project.code) || ''}`
+          : it.record.type === 'project'
           ? `Dự án mới: ${it.record.project.code} — ${it.record.project.name}`
           : `Hạng mục mới: ${it.record.category.name}`)
       : `${it.name} · ${it.meta.projectCode} → ${it.meta.categoryName}`;

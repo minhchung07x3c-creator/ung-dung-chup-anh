@@ -28,7 +28,8 @@ if(m)m.content='#241a16';}catch(e){document.documentElement.dataset.theme='light
 <meta name="apple-mobile-web-app-title" content="Hiện trường PRO">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@300;400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=50">
+<link rel="stylesheet" href="style.css?v=52">
+<link rel="stylesheet" href="diary.css?v=52">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* v42: phiên đã mở khóa thì không khóa lại khi reload; ảnh nền riêng áp ngay tránh nháy. */
@@ -71,6 +72,7 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
   <nav id="pill-tabs" data-active="capture" aria-label="Khu vực chính">
     <span id="pill-thumb" aria-hidden="true"></span>
     <button type="button" class="pill-tab active" data-tab="capture"><span class="line-icon icon-camera tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-2.5h6L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13.5" r="3.4"/></svg></span>Chụp</button>
+    <button type="button" class="pill-tab" data-tab="diary"><span class="line-icon tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5Z"/><path d="M5 18.5A1.5 1.5 0 0 1 6.5 17H19v4H6.5A1.5 1.5 0 0 1 5 19.5Z"/><path d="M9 8h6M9 11.5h4"/></svg></span>Nhật ký<span id="diary-badge" hidden>!</span></button>
     <button type="button" class="pill-tab" data-tab="queue"><span class="line-icon icon-queue tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg></span>Hàng chờ<span id="queue-badge" hidden>0</span></button>
     <button type="button" class="pill-tab" data-tab="history"><span class="line-icon icon-history tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 9a8.5 8.5 0 1 1-1 6"/><path d="M4 4v5h5M12 8v4.5l3 2"/></svg></span>Lịch sử</button>
     <button type="button" class="pill-tab" data-tab="buildflow"><span class="line-icon icon-bridge tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18h18M5 18v-4M19 18v-4M5 14c4.5-5 9.5-5 14 0M9 11.2V18M12 10.2V18M15 11.2V18"/></svg></span>BuildFlow</button>
@@ -157,6 +159,10 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
       <p id="selected-count" class="selected-line">Đã chọn 0/0</p>
       <button id="send-staged" class="btn send" type="button">Gửi</button>
     </div>
+  </section>
+
+  <section class="card tab-panel" id="tab-diary" hidden aria-label="Nhật ký thi công">
+    <div id="diary-root"></div>
   </section>
 
   <section class="card tab-panel" id="queue-card" hidden>
@@ -514,6 +520,7 @@ if(bg)document.documentElement.style.setProperty('--bf-bg','url("'+bg+'")');
   });
 })();
 </script>
-<script src="app.js?v=51"></script>
+<script src="app.js?v=52"></script>
+<script src="diary.js?v=52"></script>
 </body>
 </html>

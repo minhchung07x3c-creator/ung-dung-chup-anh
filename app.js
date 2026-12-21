@@ -3907,12 +3907,22 @@ async function assembleRecording(session, ramFallback) {
     }
   }
   chunks.sort((a, b) => a.seq - b.seq);
-  const parts = chunks.map(c => c.data).filter(Boolean);
+  const seenSeq = new Set();
+  const parts = chunks.filter(c => {
+    if (!c.data || seenSeq.has(c.seq)) return false;
+    seenSeq.add(c.seq); return true;
+  }).map(c => c.data);
   if (!parts.length) return null;
   return new Blob(parts, { type: session.mime || 'video/mp4' });
 }
 async function finishRecording(session, recovered, ramFallback, out) {
-  const blob = await assembleRecording(session, ramFallback);
+  let blob = await assembleRecording(session, ramFallback);
+  // Video rất ngắn: chunk cuối iOS có thể ghi xuống chậm hơn onstop.
+  // Chờ rồi ghép lại vài nhịp trước khi kết luận rỗng, không xoá phiên vội.
+  for (let attempt = 0; (!blob || !blob.size) && attempt < 4; attempt += 1) {
+    await new Promise(r => setTimeout(r, 350));
+    blob = await assembleRecording(session, ramFallback);
+  }
   if (!blob || !blob.size) { await deleteRecordingSession(session.id); return 'empty'; }
   const ext = (session.mime || '').includes('webm') ? 'webm' : 'mp4';
   const stamp = new Date(session.startedAt || Date.now()).toISOString()
@@ -3966,7 +3976,7 @@ function detachRecordingJob(job) {
   if (job.timer) { clearInterval(job.timer); job.timer = null; }
   if (recTimer && recJob === null) { /* timer của job đã tách ở trên */ }
 }
-function stopRecordingJob(job, cancelled) {
+async function stopRecordingJob(job, cancelled) {
   if (!job || job.stopping) return job ? job.stopPromise : Promise.resolve();
   job.cancelled = Boolean(cancelled);
   if (job.cancelled && job.session) {
@@ -3977,7 +3987,15 @@ function stopRecordingJob(job, cancelled) {
   recBackgroundJobs.add(job);
   detachRecordingJob(job);
   closeRecorderUI();
-  try { job.recorder.stop(); } catch (err) {
+  try {
+    // Video 2-3 giây: xin xả chunk cuối trước khi stop, chờ một nhịp
+    // ngắn để iOS kịp phát dataavailable, tránh chốt file rỗng/mất đoạn.
+    if (!job.cancelled && job.recorder.state === 'recording') {
+      try { job.recorder.requestData(); } catch (_) {}
+      await new Promise(r => setTimeout(r, 180));
+    }
+    if (job.recorder.state !== 'inactive') job.recorder.stop();
+  } catch (err) {
     job.stopping = false;
     recBackgroundJobs.delete(job);
     if (!recJob) { recJob = job; recRecorder = job.recorder; recSession = job.session; }
@@ -4047,10 +4065,10 @@ function updateRecSizeUI(session) {
 }
 async function toggleRecording() {
   if (recJob && recRecorder && recRecorder.state === 'recording') {
-    // v51 (anh chốt): đang quay mà bấm nút quay thêm lần nữa thì KHÔNG
-    // dừng, KHÔNG lỗi, vẫn quay tiếp; chỉ hiện hộp thoại đúng nguyên văn.
-    // Muốn dừng+lưu thì ấn Xong, muốn bỏ đoạn thì Huỷ quay hoặc ×.
-    setCamSaved('Đang quay mà anh muốn quay tiếp thì anh ấn xong đi rồi quay nhé!!!', 5000);
+    // Anh chốt mới: nút giữa quay, nút giữa dừng+lưu, không hiện hộp/
+    // dòng thông báo. Dừng xong ở lại camera, thumbnail bay kèm ✓.
+    setCamSaved('');
+    stopRecordingInBackground();
     return;
   }
   if (recStarting) return;
@@ -4074,7 +4092,7 @@ async function toggleRecording() {
   // chặn/chạm vào chunk, đếm, thumbnail của lượt quay mới.
   const job = {
     session, recorder: null, seq: 0, writeChain: Promise.resolve(),
-    ramFallback: [], cancelled: false, stopping: false, timer: null,
+    ramFallback: [], cancelled: false, stopping: false, timer: null, lastDataAt: 0, dataEvents: 0,
     camToken: camSessionToken, stopPromise: null, stopResolve: null
   };
   job.stopPromise = new Promise(r => { job.stopResolve = r; });
@@ -4093,6 +4111,12 @@ async function toggleRecording() {
       if (!e.data || !e.data.size) return;
       const seq = job.seq++;
       const blob = e.data;
+      job.lastDataAt = Date.now(); job.dataEvents += 1;
+      // Giữ bản RAM cho video ngắn để chunk cuối không phụ thuộc
+      // IndexedDB ghi kịp; assemble khử trùng theo seq.
+      if (Date.now() - session.startedAt < 15000 && (session.bytes || 0) < 80 * 1048576) {
+        job.ramFallback.push({ seq, blob });
+      }
       job.writeChain = job.writeChain.then(async () => {
         try {
           const data = await blob.arrayBuffer();
@@ -4120,6 +4144,17 @@ async function toggleRecording() {
     recorder.onstop = async () => {
       try {
         if (!isRecordingNow()) closeRecorderUI();
+        // Chờ writeChain ổn định: dataavailable cuối có thể tới sau
+        // onstop trên iOS, nhất là video 2-3 giây.
+        const waitUntil = Date.now() + (Date.now() - session.startedAt < 8000 ? 1600 : 500);
+        let lastChain = null;
+        while (Date.now() < waitUntil) {
+          const chain = job.writeChain;
+          await chain.catch(() => {});
+          if (chain === job.writeChain && Date.now() - (job.lastDataAt || 0) > 250) break;
+          lastChain = chain;
+          await new Promise(r => setTimeout(r, 120));
+        }
         await job.writeChain.catch(() => {});
         if (job.cancelled) {
           await deleteRecordingSession(session.id);
@@ -4141,15 +4176,7 @@ async function toggleRecording() {
           if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
           if (ok === true) {
             if (camStillHere && !isRecordingNow()) {
-              const guideLeft = camGuideUntil - Date.now();
-              if (guideLeft > 0) {
-                const token = camSessionToken;
-                setTimeout(() => {
-                  if (token === camSessionToken && !$('camera').hidden && !isRecordingNow()) {
-                    setCamSaved('✓ Đã lưu video vào Ảnh & video sắp gửi', 3500);
-                  }
-                }, guideLeft);
-              } else setCamSaved('✓ Đã lưu video vào Ảnh & video sắp gửi', 3500);
+              setCamSaved('✓ Đã lưu video vào Ảnh & video sắp gửi', 3500);
             }
             else if (!camStillHere) toast('✓ Đã lưu video vào Ảnh & video sắp gửi.', 4000);
           } else if (ok === 'empty') {
@@ -4170,7 +4197,7 @@ async function toggleRecording() {
         updateFxMode();
       }
     };
-    recorder.start(1000);
+    recorder.start(250);
   } catch (err) {
     recBackgroundJobs.delete(job);
     if (recJob === job) { recJob = null; recRecorder = null; recSession = null; }
@@ -4336,6 +4363,14 @@ function closeCamera(keepSession, action) {
   else keepCameraSessionBriefly();
   $('camera').hidden = true;
   renderStaged();
+  if (action === 'save') {
+    // Xong: thoát thẳng ra màn gửi file (Ảnh & video sắp gửi).
+    setTab('capture');
+    requestAnimationFrame(() => {
+      const staging = $('staging');
+      if (staging && !staging.hidden) staging.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  }
   if (savingInBackground) toast('Đang lưu video vào Ảnh & video sắp gửi…', 4000);
 }
 function showCamError(msg) {
@@ -4380,6 +4415,22 @@ function renderCamControls() {
     flashBtn.setAttribute('aria-pressed', camFlashOn ? 'true' : 'false');
   }
 }
+function fitCamPreview() {
+  const v = $('cam-preview'); const box = $('camera');
+  if (!v || !box) return;
+  const vw = v.videoWidth || 0; const vh = v.videoHeight || 0;
+  const bw = box.clientWidth || window.innerWidth || 0;
+  const bh = box.clientHeight || window.innerHeight || 0;
+  if (!vw || !vh || !bw || !bh) return;
+  // iOS đôi lúc giữ tỉ lệ gốc (contain) dù CSS cover, làm khung quay
+  // co nhỏ giữa màn. Ép kích thước phủ kín theo tỉ lệ thật, căn giữa.
+  const scale = Math.max(bw / vw, bh / vh);
+  const w = Math.ceil(vw * scale); const h = Math.ceil(vh * scale);
+  v.style.width = w + 'px'; v.style.height = h + 'px';
+  v.style.left = Math.floor((bw - w) / 2) + 'px';
+  v.style.top = Math.floor((bh - h) / 2) + 'px';
+  v.style.right = 'auto'; v.style.bottom = 'auto';
+}
 async function startCamStream(mode) {
   document.body.classList.add('camera-open');
   setCameraChrome(true);
@@ -4389,6 +4440,7 @@ async function startCamStream(mode) {
     camTrack = camStream.getVideoTracks()[0] || null;
     lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
     $('cam-preview').srcObject = camStream;
+    fitCamPreview();
     renderCamControls();
     updateCamHeader();
     updateFxMode();
@@ -4438,6 +4490,7 @@ async function startCamStream(mode) {
     }
   }
   $('cam-preview').srcObject = camStream;
+  fitCamPreview();
   renderCamControls();
   updateCamHeader();
   updateFxMode();
@@ -4849,7 +4902,6 @@ function bindCamera() {
     btn.addEventListener('click', () => switchCamMode(btn.dataset.camMode));
   });
   $('cam-cancel-rec').addEventListener('click', cancelRecorder);
-  $('cam-close').addEventListener('click', () => closeCamera(true, 'discard'));
   $('cam-done').addEventListener('click', () => closeCamera(true, 'save'));
   $('cam-native').addEventListener('click', async () => {
     await closeCamera(false); $('camera-input').click();
@@ -4905,6 +4957,10 @@ function bindCamera() {
     try { await camTrack.applyConstraints({ advanced: [adv] }); } catch (_) {}
   });
   const preview = $('cam-preview');
+  preview.addEventListener('loadedmetadata', fitCamPreview);
+  preview.addEventListener('resize', fitCamPreview);
+  window.addEventListener('resize', fitCamPreview);
+  window.addEventListener('orientationchange', () => setTimeout(fitCamPreview, 120));
   let camTouchStart = null;
   preview.addEventListener('touchstart', (e) => {
     const t = e.changedTouches && e.changedTouches[0];

@@ -1911,3 +1911,13 @@ html[data-theme="dark"] body:has(#tab-buildflow:not([hidden]))::after{
 
 /* v49: cảnh báo nháp chưa lưu bền ở Hàng chờ (lưu nền lỗi) */
 .staged .draft-error-chip{position:absolute;right:34px;top:6px;background:#b45309;color:#fff;border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;z-index:2;white-space:nowrap}
+
+/* v53: khung quay phủ kín ổn định, không co nhỏ giữa màn */
+#camera{position:fixed!important;inset:0!important;width:100vw!important;height:100dvh!important;overflow:hidden!important;background:#000!important}
+#cam-preview{position:absolute!important;object-fit:cover!important;object-position:center!important;min-width:100%!important;min-height:100%!important;max-width:none!important;max-height:none!important;background:#000!important}
+
+/* v53 bổ sung: bỏ dấu × góc trái màn camera; trạng thái ở giữa,
+   flash/HDR giữ góc phải, Xong là đường thoát ra màn gửi file. */
+#cam-top{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important}
+#cam-status{grid-column:2;justify-self:center}
+#cam-top-actions{grid-column:3;justify-self:end}

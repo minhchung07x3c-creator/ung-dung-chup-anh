@@ -1921,3 +1921,70 @@ html[data-theme="dark"] body:has(#tab-buildflow:not([hidden]))::after{
 #cam-top{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important}
 #cam-status{grid-column:2;justify-self:center}
 #cam-top-actions{grid-column:3;justify-self:end}
+
+/* ===== v54 phác: ô đăng nhập khớp hình học ảnh MB anh gửi 21/12 =====
+   Đo trên ảnh 1320×2868 (440×956pt): thẻ MB trái/phải 24pt, đỉnh ~338pt,
+   đáy 734pt, thanh đỏ cao 56pt; hai dòng tên cùng cỡ 42pt chữ mảnh;
+   gạch mật khẩu cách nhãn ~10pt. Giữ logo/chữ/chức năng của mình:
+   Boss đứng đúng vị trí dòng "Le", Đăng nhập Google/Chụp nhanh/Cài Face ID giữ nguyên. */
+.bf-lock-brand{left:18px;top:calc(28px + env(safe-area-inset-top));gap:10px}
+#bf-lock-logo{width:54px;height:54px;border-radius:13px}
+.bf-lock-title{font-size:22px}
+.bf-lock-sub{font-size:13.5px}
+.bf-lock-side{right:18px;top:calc(34px + env(safe-area-inset-top));gap:14px}
+.bf-lock-side img{width:47px;height:47px;border-radius:50%}
+.bf-lock-side img.bf-lock-bee{width:44px;height:60px;border-radius:0}
+.bf-lock-card{
+  left:24px;right:24px;top:max(338px,35.4dvh);height:min(396px,41.5dvh);
+  padding:30px 30px 0;border-radius:24px;
+  background:rgba(255,255,255,.05);
+  -webkit-backdrop-filter:blur(10px) saturate(1.15);
+  backdrop-filter:blur(10px) saturate(1.15);
+  border:1px solid rgba(255,255,255,.9);
+  box-shadow:0 14px 38px rgba(0,0,0,.14);
+}
+.bf-lock-shield{width:27px;height:32px}
+.bf-lock-hello{margin-top:10px;font-size:19px;line-height:1.3}
+.bf-lock-boss{margin:8px 0 0;font-size:42px;font-weight:300;line-height:1.18;letter-spacing:0}
+.bf-lock-name-row{margin-top:0}
+.bf-lock-name-row h2{font-size:42px;font-weight:300;line-height:1.18}
+#bf-faceid{width:57px;height:57px}
+#bf-faceid img{width:57px;height:57px;border-radius:50%}
+.bf-lock-pw-label{margin-top:18px;font-size:19px;line-height:1.3}
+#bf-lock #bf-pin{height:24px;margin-top:0;padding:0 2px 4px;font-size:20px}
+.bf-lock-links{margin-top:14px}
+.bf-lock-links button{padding:2px 0;font-size:17px;font-weight:600}
+#bf-lock #bf-unlock{height:56px;font-size:20px;font-weight:600}
+.bf-lock-bottom{bottom:calc(52px + env(safe-area-inset-bottom));padding:0 14px}
+.bf-lock-bottom button{gap:6px;font-size:16.5px}
+.bf-lock-bottom img{width:42px;height:38px}
+.bf-lock-bottom img.bf-lock-bg-icon{width:62px;height:45px;margin-top:-7px}
+.bf-lock-chev{bottom:calc(24px + env(safe-area-inset-bottom));width:13px;height:13px}
+.bf-lock-chev::after{content:"";position:absolute;left:-2px;top:7px;width:13px;height:13px;border-left:2px solid #e85a4a;border-top:2px solid #e85a4a}
+@media (max-height:720px){
+  .bf-lock-card{top:max(300px,34dvh);height:min(396px,56dvh);padding-top:22px}
+  .bf-lock-boss,.bf-lock-name-row h2{font-size:38px}
+  .bf-lock-hello{margin-top:6px}
+  .bf-lock-pw-label{margin-top:12px}
+}
+/* v54 phác tinh chỉnh sau đối chiếu cạnh ảnh MB */
+.bf-lock-card{background:rgba(255,255,255,.03);-webkit-backdrop-filter:blur(7px) saturate(1.12);backdrop-filter:blur(7px) saturate(1.12)}
+.bf-lock-shield{width:28px;height:34px}
+#bf-lock #bf-unlock{font-size:18px}
+.bf-lock-chev{width:16px;height:21px;border:0;transform:translateX(-50%)}
+.bf-lock-chev::before,.bf-lock-chev::after{content:"";position:absolute;left:1.5px;width:12px;height:12px;border-left:2px solid #e85a4a;border-top:2px solid #e85a4a;transform:rotate(45deg)}
+.bf-lock-chev::before{top:3px}
+.bf-lock-chev::after{top:10px}
+
+/* v54b: lấy nguyên khung MB làm khuôn đo tọa độ, chỉ thay nội dung của mình.
+   Mốc đo (pt, màn 440×956): thẻ 24/338→416/734, khiên 54/370,
+   Boss baseline 476, Minh Chung baseline 530, nhãn mật khẩu 585,
+   gạch 608, link 637, thanh đỏ 678–734, nhãn dưới baseline 876. */
+.bf-lock-card{background:rgba(255,255,255,.02);-webkit-backdrop-filter:blur(6px) saturate(1.12);backdrop-filter:blur(6px) saturate(1.12)}
+.bf-lock-hello{margin-top:6px}
+.bf-lock-boss{margin-top:4px;font-size:43px;line-height:1.12;transform:scaleX(.93);transform-origin:left center}
+.bf-lock-name-row h2{font-size:43px;line-height:1.12;transform:scaleX(.93);transform-origin:left center}
+.bf-lock-pw-label{margin-top:16px}
+.bf-lock-links{margin-top:10px}
+.bf-lock-bottom{bottom:calc(71px + env(safe-area-inset-bottom))}
+.bf-lock-chev{bottom:calc(39px + env(safe-area-inset-bottom))}

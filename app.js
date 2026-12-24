@@ -4782,6 +4782,10 @@ function setCamModeUI(mode) {
     camMode === 'video' ? 'Bấm quay video' : 'Chụp một tấm');
   const nativeBtn = $('cam-native');
   if (nativeBtn) {
+    // v78: HDR la <label for=...> cham truc tiep vao input goc (cu chi
+    // nguoi dung that) nen iOS mo trinh quay/chup; click chuong trinh
+    // vao input hidden sau closeCamera tung bi iOS PWA chan, nhat la VIDEO.
+    nativeBtn.htmlFor = camMode === 'video' ? 'video-camera-input' : 'camera-input';
     nativeBtn.setAttribute('aria-label', camMode === 'video'
       ? 'Quay bằng Camera iPhone cho HDR' : 'Chụp bằng Camera iPhone cho HDR/chế độ đêm');
     nativeBtn.title = camMode === 'video' ? 'Camera iPhone · quay HDR' : 'Camera iPhone · HDR/đêm';
@@ -5218,14 +5222,12 @@ async function handleCamOrientationChange() {
   } finally { camOrientationRestarting = false; }
 }
 function syncCamViewportSize() {
-  // Ép khung camera đúng kích thước viewport thật sau xoay: iOS PWA
-  // hay giữ 100dvh của hướng cũ, làm dải nút nằm ngoài màn hình.
+  // v78: KHONG gan px cung cho khung camera nua. Px lay luc mo/chon do
+  // phan giai (visualViewport con co) bi giu nguyen khi quay -> preview
+  // co giua man. Khung bam inset:0 cua CSS, chi fit lai preview.
   const box = $('camera');
   if (!box || box.hidden) return;
-  const vv = window.visualViewport;
-  const w = Math.round((vv && vv.width) || window.innerWidth || 0);
-  const h = Math.round((vv && vv.height) || window.innerHeight || 0);
-  if (w > 0 && h > 0) { box.style.width = w + 'px'; box.style.height = h + 'px'; }
+  box.style.width = ''; box.style.height = '';
   fitCamPreview();
 }
 function scheduleCamOrientationCheck() {
@@ -5252,10 +5254,18 @@ function bindCamera() {
   $('cam-done').addEventListener('click', () => closeCamera(true, 'save'));
   const openNativeCamera = () => {
     const inputId = camMode === 'video' ? 'video-camera-input' : 'camera-input';
-    closeCamera(false);
+    // Mo trinh goc TRONG cung cu bam truoc, dong camera sau: dong truoc
+    // (dung stream + render) lam mat cu chi nguoi dung, iOS chan mo quay.
     $(inputId).click();
+    if (!$('camera').hidden) closeCamera(false);
   };
-  $('cam-native').addEventListener('click', openNativeCamera);
+  // Nut HDR la label: cham la iOS mo thang input goc; dong camera trong
+  // su kien click cua input (dang quay thi luu nen nhu luat cu).
+  ['camera-input','video-camera-input'].forEach(id => {
+    $(id).addEventListener('click', () => {
+      if (!$('camera').hidden) closeCamera(false);
+    });
+  });
   $('cam-fallback-native').addEventListener('click', openNativeCamera);
   $('cam-fallback-gallery').addEventListener('click', async () => { await closeCamera(false); $('gallery-input').click(); });
   $('cam-strip').addEventListener('click', async (e) => {
@@ -5317,6 +5327,15 @@ function bindCamera() {
   // Đưa camera + lightbox ra body để main xoay ngược không kéo theo.
   ['camera','lightbox'].forEach(id => { const el = $(id); if (el && el.parentNode !== document.body) document.body.appendChild(el); });
   const syncAppPortraitLock = () => {
+    // v78: kich thuoc viewport THAT (iOS giu dvh/dvw huong cu sau xoay
+    // lam main xoay nguoc bi co/tran, banner cat chu nhu anh anh gui).
+    const vv = window.visualViewport;
+    const vw = Math.round((vv && vv.width) || window.innerWidth || 0);
+    const vh = Math.round((vv && vv.height) || window.innerHeight || 0);
+    if (vw > 0 && vh > 0) {
+      document.documentElement.style.setProperty('--app-vw', vw + 'px');
+      document.documentElement.style.setProperty('--app-vh', vh + 'px');
+    }
     const cam = $('camera'), lb = $('lightbox');
     const freeRotate = (cam && !cam.hidden) || (lb && !lb.hidden);
     const landscape = window.innerWidth > window.innerHeight;
@@ -5335,7 +5354,7 @@ function bindCamera() {
   };
   window.__bfSyncAppPortraitLock = syncAppPortraitLock;
   window.addEventListener('resize', syncAppPortraitLock);
-  window.addEventListener('orientationchange', () => setTimeout(syncAppPortraitLock, 60));
+  window.addEventListener('orientationchange', () => [60,250,600].forEach(ms => setTimeout(syncAppPortraitLock, ms)));
   syncAppPortraitLock();
   ['camera','lightbox'].forEach(id => { const el=$(id); if(el) new MutationObserver(syncAppPortraitLock).observe(el,{attributes:true,attributeFilter:['hidden']}); });
   window.addEventListener('orientationchange', () => { camPointers.clear(); camPinchStart = null; camMultiTouch = false; camTouchStart = null; });

@@ -18,7 +18,7 @@
   ],
   "lang": "vi",
   "name": "Hiện trường PRO",
-  "orientation": "portrait",
+  "orientation": "any",
   "scope": ".",
   "short_name": "Hiện trường PRO",
   "start_url": ".",

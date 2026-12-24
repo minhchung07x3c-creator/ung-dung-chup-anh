@@ -557,6 +557,18 @@ function camVisibleSourceRect(vw, vh, boxW, boxH, left, top, previewW, previewH)
   const y1 = Math.min(vh, Math.max(y0, ((boxH - top) / previewH) * vh));
   return { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) };
 }
+/* camCoverRect:start */
+// Vung nguon nhin thay khi preview object-fit:cover phu kin hop:
+// tinh thang tu ti le that, khong phu thuoc kich thuoc px cua the video
+// (kich thuoc px cu sau xoay la nguyen nhan preview co nho giua man).
+function camCoverVisibleRect(vw, vh, boxW, boxH) {
+  if (!vw || !vh || !boxW || !boxH) return { x: 0, y: 0, width: vw || 1, height: vh || 1 };
+  const scale = Math.max(boxW / vw, boxH / vh);
+  const width = Math.min(vw, boxW / scale);
+  const height = Math.min(vh, boxH / scale);
+  return { x: (vw - width) / 2, y: (vh - height) / 2, width, height };
+}
+/* camCoverRect:end */
 /* camOrientation:end */
 function camIsLandscape() {
   const box = $('camera');
@@ -656,13 +668,16 @@ function bindFrameLockAndPerf() {
   document.__bfFrameLockBound = true;
   const allowZoom = (target) => Boolean(target && target.closest &&
     target.closest('#lightbox,.vip-photo-frame,.vip-player'));
+  // v75: chặn zoom trang gốc của iOS kể cả trong lightbox (pinch xem ảnh
+  // do code tự xử lý bằng pointer). Trước đây gesture gốc được thả trong
+  // lightbox nên visualViewport.scale còn >1 sau khi đóng, WebKit giữ
+  // bản raster cũ làm banner mờ dù lúc đầu nét.
   ['gesturestart', 'gesturechange', 'gestureend'].forEach(name => {
-    document.addEventListener(name, (e) => {
-      if (!allowZoom(e.target)) e.preventDefault();
-    }, { passive: false });
+    document.addEventListener(name, (e) => { e.preventDefault(); },
+      { passive: false });
   });
   document.addEventListener('touchmove', (e) => {
-    if (e.touches && e.touches.length > 1 && !allowZoom(e.target)) e.preventDefault();
+    if (e.touches && e.touches.length > 1) e.preventDefault();
   }, { passive: false });
   document.addEventListener('dblclick', (e) => {
     if (!allowZoom(e.target) && !(e.target.closest &&
@@ -2784,6 +2799,16 @@ function closeLightbox() {
   lightboxRetry = false;
   // Đóng xem lớn quay lại đúng vị trí/lọc đang xem.
   try { window.scrollTo(0, lightboxScrollY); } catch (_) {}
+  // v75: thoát xem ảnh banner mờ — bỏ trạng thái cuộn và ép banner
+  // raster lại ở tỉ lệ thật (WebKit hay giữ lớp cũ sau pinch/lightbox).
+  document.body.classList.remove('is-scrolling');
+  const hero = document.querySelector('.hero');
+  if (hero) {
+    hero.style.transform = 'translateZ(0)';
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      hero.style.transform = '';
+    }));
+  }
 }
 function sentLog() {
   try { return JSON.parse(localStorage.getItem('bfph-sent-log') || '[]'); }
@@ -4424,12 +4449,18 @@ function pinchZoomStep(zoom, lastDistance, distance) {
 function camNativeAppliedZoom() {
   return camNativeZoom ? clampCamZoom(camZoom, camNativeZoom.min, camNativeZoom.max) : 1;
 }
-function camDigitalZoom() { return camZoom / camNativeAppliedZoom(); }
+function camDigitalZoom() {
+  const d = camZoom / camNativeAppliedZoom();
+  // O 1x tro len khong bao gio thu nho preview (native min > 1 tung lam
+  // khung quay co giua man); chi .5 moi thu nho de mo phong goc rong.
+  return camZoom >= 1 ? Math.max(1, d) : d;
+}
 function paintCamZoom() {
   const preview = $('cam-preview');
   if (preview) {
     preview.style.transformOrigin = (camZoomFocus.x * 100) + '% ' + (camZoomFocus.y * 100) + '%';
-    preview.style.transform = 'scale(' + camDigitalZoom() + ')';
+    const dz = camDigitalZoom();
+    preview.style.transform = dz === 1 ? 'none' : 'scale(' + dz + ')';
   }
   document.querySelectorAll('#cam-zoom button[data-zoom]').forEach(btn => {
     const active = Number(btn.dataset.zoom) === camZoomMode;
@@ -4638,22 +4669,45 @@ function renderCamControls(syncNativeZoom) {
     flashBtn.setAttribute('aria-pressed', camFlashOn ? 'true' : 'false');
   }
 }
+function ensureCamPreviewPlaying() {
+  const v = $('cam-preview'); const box = $('camera');
+  if (!v || !box || box.hidden || !camStreamAlive()) return;
+  if (v.srcObject !== camStream) v.srcObject = camStream;
+  // iOS PWA tu pause the video khi xoay may / Siri / gian doan; truoc day
+  // chi dua autoplay nen preview den han. Goi play() lai moi lan kiem tra.
+  if (v.paused || v.ended || v.readyState < 2) {
+    const pr = v.play();
+    if (pr && pr.catch) pr.catch(() => {});
+  }
+}
+let camReviveMark = null;
+function reviveCamPreviewIfStalled() {
+  const v = $('cam-preview'); const box = $('camera');
+  if (!v || !box || box.hidden || !camStreamAlive()) return;
+  const now = Date.now();
+  const stalled = v.paused || v.ended || v.readyState < 2 || !v.videoWidth ||
+    (camReviveMark && now - camReviveMark.at >= 600 &&
+     Math.abs((v.currentTime || 0) - camReviveMark.time) < 0.01);
+  camReviveMark = { at: now, time: v.currentTime || 0 };
+  if (!stalled) return;
+  // Gan lai srcObject chi dung preview, khong dung stream dang quay/luu
+  // nen chat luong va file dang quay khong doi.
+  v.srcObject = null;
+  v.srcObject = camStream;
+  const pr = v.play();
+  if (pr && pr.catch) pr.catch(() => {});
+  fitCamPreview();
+}
 function fitCamPreview() {
   const v = $('cam-preview'); const box = $('camera');
   if (!v || !box) return;
-  const vw = v.videoWidth || 0; const vh = v.videoHeight || 0;
-  const bw = box.clientWidth || window.innerWidth || 0;
-  const bh = box.clientHeight || window.innerHeight || 0;
-  if (!vw || !vh || !bw || !bh) return;
-  // iOS đôi lúc giữ tỉ lệ gốc (contain) dù CSS cover, làm khung quay
-  // co nhỏ giữa màn. Ép kích thước phủ kín theo tỉ lệ thật, căn giữa.
-  const scale = Math.max(bw / vw, bh / vh);
-  const w = Math.ceil(vw * scale); const h = Math.ceil(vh * scale);
-  v.style.width = w + 'px'; v.style.height = h + 'px';
-  v.style.left = Math.floor((bw - w) / 2) + 'px';
-  v.style.top = Math.floor((bh - h) / 2) + 'px';
-  v.style.right = 'auto'; v.style.bottom = 'auto';
+  // Phu kin bang CSS object-fit:cover theo hop that sau xoay; bo kich
+  // thuoc px cung cua huong cu (nguyen nhan co nho/den sau xoay).
+  v.style.width = '100%'; v.style.height = '100%';
+  v.style.left = '0'; v.style.top = '0';
+  v.style.right = '0'; v.style.bottom = '0';
   paintCamZoom();
+  ensureCamPreviewPlaying();
 }
 async function startCamStream(mode) {
   document.body.classList.add('camera-open');
@@ -4665,7 +4719,7 @@ async function startCamStream(mode) {
     camTrack = camStream.getVideoTracks()[0] || null;
     lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
     $('cam-preview').srcObject = camStream;
-    fitCamPreview();
+    fitCamPreview(); ensureCamPreviewPlaying();
     renderCamControls(true);
     updateCamHeader();
     updateFxMode();
@@ -4715,7 +4769,7 @@ async function startCamStream(mode) {
     }
   }
   $('cam-preview').srcObject = camStream;
-  fitCamPreview();
+  fitCamPreview(); ensureCamPreviewPlaying();
   renderCamControls();
   updateCamHeader();
   updateFxMode();
@@ -4829,10 +4883,8 @@ async function capturePhoto() {
     } else {
     const digitalZoom = Math.max(1, camDigitalZoom());
     const box = $('camera');
-    const visible = camVisibleSourceRect(video.videoWidth, video.videoHeight,
-      box.clientWidth || window.innerWidth, box.clientHeight || window.innerHeight,
-      video.offsetLeft, video.offsetTop, video.offsetWidth || box.clientWidth,
-      video.offsetHeight || box.clientHeight);
+    const visible = camCoverVisibleRect(video.videoWidth, video.videoHeight,
+      box.clientWidth || window.innerWidth, box.clientHeight || window.innerHeight);
     const cropW = Math.max(1, Math.round(visible.width / digitalZoom));
     const cropH = Math.max(1, Math.round(visible.height / digitalZoom));
     const cropX = Math.round(clampCamZoom(camZoomFocus.x * video.videoWidth - cropW / 2,
@@ -5180,6 +5232,7 @@ function scheduleCamOrientationCheck() {
   // iOS PWA cập nhật viewport chậm sau xoay: đồng bộ kích thước + fit
   // nhiều mốc, chỉ restart stream một lần khi hướng đã ổn định.
   [0, 120, 350, 700].forEach(ms => setTimeout(syncCamViewportSize, ms));
+  [350, 900, 1600].forEach(ms => setTimeout(reviveCamPreviewIfStalled, ms));
   if (camOrientationTimer) clearTimeout(camOrientationTimer);
   camOrientationTimer = setTimeout(handleCamOrientationChange, 260);
 }
@@ -5250,9 +5303,37 @@ function bindCamera() {
   const preview = $('cam-preview');
   preview.addEventListener('loadedmetadata', fitCamPreview);
   preview.addEventListener('resize', fitCamPreview);
+  preview.addEventListener('canplay', ensureCamPreviewPlaying);
+  preview.addEventListener('stalled', reviveCamPreviewIfStalled);
+  preview.addEventListener('waiting', ensureCamPreviewPlaying);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { fitCamPreview(); reviveCamPreviewIfStalled(); }
+  });
+  window.addEventListener('pageshow', () => { fitCamPreview(); reviveCamPreviewIfStalled(); });
   window.addEventListener('resize', scheduleCamOrientationCheck);
   window.addEventListener('orientationchange', scheduleCamOrientationCheck);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleCamOrientationCheck);
+  // v75: app chính cố định dọc; camera/lightbox xoay theo máy.
+  // Đưa camera + lightbox ra body để main xoay ngược không kéo theo.
+  ['camera','lightbox'].forEach(id => { const el = $(id); if (el && el.parentNode !== document.body) document.body.appendChild(el); });
+  const syncAppPortraitLock = () => {
+    const cam = $('camera'), lb = $('lightbox');
+    const freeRotate = (cam && !cam.hidden) || (lb && !lb.hidden);
+    const landscape = window.innerWidth > window.innerHeight;
+    const type = (screen.orientation && screen.orientation.type) || '';
+    const angle = typeof window.orientation === 'number' ? window.orientation : 0;
+    const secondary = type === 'landscape-secondary' || angle === -90;
+    document.body.classList.toggle('app-doc-nguoc', landscape && !freeRotate);
+    document.body.classList.toggle('app-doc-nguoc-trai', landscape && !freeRotate && !secondary);
+    document.body.classList.toggle('app-doc-nguoc-phai', landscape && !freeRotate && secondary);
+    // Camera ngang kiểu iPhone: nghiêng ngược bên thì cột nút gương bên.
+    document.body.classList.toggle('cam-ngang-phai', landscape && !!(cam && !cam.hidden) && secondary);
+  };
+  window.__bfSyncAppPortraitLock = syncAppPortraitLock;
+  window.addEventListener('resize', syncAppPortraitLock);
+  window.addEventListener('orientationchange', () => setTimeout(syncAppPortraitLock, 60));
+  syncAppPortraitLock();
+  ['camera','lightbox'].forEach(id => { const el=$(id); if(el) new MutationObserver(syncAppPortraitLock).observe(el,{attributes:true,attributeFilter:['hidden']}); });
   window.addEventListener('orientationchange', () => { camPointers.clear(); camPinchStart = null; camMultiTouch = false; camTouchStart = null; });
   let camTouchStart = null, camMultiTouch = false;
   const camPointers = new Map();

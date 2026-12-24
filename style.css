@@ -2280,3 +2280,94 @@ html[data-theme="dark"] .hero{background:#111a2e!important}
   #cam-native{bottom:calc(env(safe-area-inset-bottom) + 88px);
     right:max(14px,env(safe-area-inset-right));height:32px}
 }
+
+/* v74 xoay ngang/dọc không đen, không co nhỏ: preview phủ kín hộp thật
+   bằng object-fit:cover, bỏ will-change lớp transform thường trực
+   (WebKit PWA hay giữ lớp cũ đen sau xoay). Chất lượng stream giữ v73. */
+#cam-preview{inset:0!important;width:100%!important;height:100%!important;
+  object-fit:cover!important;object-position:center!important;
+  will-change:auto!important}
+
+/* v75: app chính cố định dọc, camera/xem ảnh xoay theo máy.
+   Manifest mở "any" để camera/lightbox xoay được; khi máy nằm ngang
+   mà không mở camera/lightbox, main được xoay ngược về khổ dọc
+   (JS gắn class theo hướng nghiêng trái/phải). Camera + lightbox
+   được JS chuyển ra body nên không bị xoay ngược theo main. */
+body.app-doc-nguoc main{
+  position:fixed;left:50%;top:50%;
+  width:100dvh;height:100dvw;max-width:none;
+  overflow-y:auto;overflow-x:hidden;
+  transform-origin:center center;
+}
+body.app-doc-nguoc-trai main{transform:translate(-50%,-50%) rotate(-90deg)}
+body.app-doc-nguoc-phai main{transform:translate(-50%,-50%) rotate(90deg)}
+body.app-doc-nguoc{overflow:hidden}
+/* Cụm nút giữa kiểu Camera iPhone: zoom chữ trần, nút chụp lớn giữa,
+   viên VIDEO/ẢNH dưới cùng. Giữ Xong phải, HDR trên Xong, ảnh nhỏ trái. */
+#cam-bottom{gap:10px;padding-bottom:calc(env(safe-area-inset-bottom) + 10px)}
+#cam-zoom{order:1;background:transparent!important;padding:0;gap:26px}
+#cam-zoom button{min-width:44px;height:44px;padding:0;border-radius:50%;
+  background:transparent;color:#fff;font-size:15px;font-weight:600;
+  text-shadow:0 1px 6px rgba(0,0,0,.65)}
+#cam-zoom button.active{background:rgba(28,28,30,.62);color:#ffd60a}
+#cam-controls{order:2}
+#cam-mode{order:3;gap:2px;padding:4px;border-radius:999px;
+  background:rgba(58,58,60,.48)}
+#cam-mode button{padding:8px 22px;border-radius:999px;color:#fff;
+  font-size:13px;font-weight:600;letter-spacing:.04em}
+#cam-mode button.active{background:rgba(142,142,147,.55);color:#ffd60a}
+#cam-shutter{width:84px;height:84px;border:4px solid #fff}
+#cam-shutter span{width:68px;height:68px}
+#camera.recording #cam-shutter span{width:34px;height:34px}
+#cam-strip img,#cam-strip video,#cam-strip .cam-thumb{border-radius:50%!important}
+@media (orientation:landscape) and (max-height:520px){
+  #cam-bottom{gap:4px;padding-bottom:calc(env(safe-area-inset-bottom) + 4px)}
+  #cam-zoom{gap:18px}
+  #cam-zoom button{min-width:38px;height:38px;font-size:14px}
+  #cam-shutter{width:64px;height:64px}
+  #cam-shutter span{width:50px;height:50px}
+  #camera.recording #cam-shutter span{width:26px;height:26px}
+  #cam-mode button{padding:6px 18px;font-size:12px}
+  #cam-native{bottom:calc(env(safe-area-inset-bottom) + 78px)}
+}
+
+/* v75: bỏ dòng trắng thông tin ảnh khi xem lớn (tên file/dự án/hạng mục). */
+#lightbox-caption{display:none!important}
+
+/* v75 ngang kiểu Camera iPhone (ảnh anh gửi 25/12): cảnh phủ ngang,
+   cụm nút xoay theo hướng máy thành cột dọc bên tay cầm — zoom xếp
+   dọc, nút chụp giữa cột, viên VIDEO/ẢNH nằm đáy giữa đọc theo hướng cầm,
+   ảnh nhỏ + Xong xếp theo cột, HDR cạnh cột. Nghiêng máy bên nào
+   (JS gắn cam-ngang-phai) cột gương sang bên đó như iPhone.
+   Chỉ bố cục nút; stream/chất lượng không đổi. */
+#cam-bottom,#cam-top,#cam-native{transition:transform .35s ease,opacity .25s ease}
+@media (orientation:landscape) and (max-height:520px){
+  #cam-bottom{left:auto;right:max(10px,env(safe-area-inset-right));
+    top:50%;bottom:auto;transform:translateY(-50%);
+    display:flex;flex-direction:column;align-items:center;gap:10px;
+    padding:0;width:auto}
+  #cam-zoom{flex-direction:column;gap:6px}
+  #cam-zoom button{min-width:34px;height:34px;font-size:13px}
+  #cam-controls{display:flex;flex-direction:column;align-items:center;gap:10px;width:auto}
+  .cam-side{display:flex;flex-direction:column;align-items:center}
+  #cam-shutter{width:68px;height:68px}
+  #cam-shutter span{width:54px;height:54px}
+  #camera.recording #cam-shutter span{width:28px;height:28px}
+  #cam-mode{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 10px);transform:translateX(-50%)}
+  #cam-mode button{padding:6px 16px;font-size:12px}
+  #cam-done{padding:8px 12px;white-space:nowrap}
+  #cam-native{right:calc(max(10px,env(safe-area-inset-right)) + 92px);
+    bottom:calc(env(safe-area-inset-bottom) + 14px)}
+  #cam-top{padding-right:calc(max(10px,env(safe-area-inset-right)) + 96px)}
+  /* Nghiêng ngược bên: cột nút gương sang trái, viên mode xoay ngược. */
+  body.cam-ngang-phai #cam-bottom{right:auto;left:max(10px,env(safe-area-inset-left))}
+    body.cam-ngang-phai #cam-native{right:auto;
+    left:calc(max(10px,env(safe-area-inset-left)) + 92px)}
+  body.cam-ngang-phai #cam-top{padding-right:14px;
+    padding-left:calc(max(10px,env(safe-area-inset-left)) + 96px)}
+}
+
+/* v75: banner nét sau khi thoát xem ảnh — lightbox không cho iOS zoom
+   trang gốc (pinch do code tự làm), tránh visualViewport.scale sót lại
+   làm WebKit giữ raster cũ mờ banner. */
+#lightbox,.vip-photo-frame,.vip-player{touch-action:none!important}

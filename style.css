@@ -2248,3 +2248,35 @@ html[data-theme="dark"] .hero-status{color:#c3cbdd}
 .hero,.hero *{-webkit-font-smoothing:auto!important;text-shadow:none!important;filter:none!important}
 .hero h1,.hero .pro{font-weight:700!important;letter-spacing:0!important}
 html[data-theme="dark"] .hero{background:#111a2e!important}
+
+/* v72 nút camera khi xoay ngang/dọc: khung camera bám inset:0 thay vì
+   100vw/100dvh (iOS PWA giữ dvh cũ sau xoay, dải nút bị đẩy khỏi màn
+   nên nhìn thấy cảnh mà không ấn được nút). Nút luôn trên preview,
+   nhận chạm trực tiếp, không bị body touch-action:pan-y nuốt cú chạm. */
+#camera{inset:0!important;width:auto!important;height:auto!important}
+#cam-preview{z-index:0}
+#cam-top,#cam-bottom{z-index:10}
+#cam-top{grid-template-columns:minmax(0,1fr) auto}
+#camera button,#camera input,#cam-strip,#cam-exposure{
+  pointer-events:auto!important;touch-action:manipulation}
+@media (orientation:landscape) and (max-height:520px){
+  #cam-bottom{gap:4px;padding-top:4px}
+  #cam-top{padding-bottom:4px}
+  #cam-mode button{padding:6px 4px}
+  #cam-zoom button{padding:6px 9px}
+}
+
+/* v72: HDR xuống dưới, nổi trên nút Xong và cách rõ để tránh ấn nhầm. */
+#cam-native{position:absolute;z-index:11;
+  right:max(18px,env(safe-area-inset-right));
+  bottom:calc(env(safe-area-inset-bottom) + 104px);
+  width:auto!important;min-width:52px;height:34px;padding:0 14px;
+  border-radius:999px!important;cursor:pointer;color:#713f12;
+  background:linear-gradient(145deg,#fde68a,#facc15);
+  border:1px solid rgba(255,255,255,.75);
+  box-shadow:0 8px 22px rgba(0,0,0,.38);
+  font:inherit;font-size:11px!important;font-weight:950;letter-spacing:.08em}
+@media (orientation:landscape) and (max-height:520px){
+  #cam-native{bottom:calc(env(safe-area-inset-bottom) + 88px);
+    right:max(14px,env(safe-area-inset-right));height:32px}
+}

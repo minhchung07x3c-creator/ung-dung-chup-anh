@@ -4661,6 +4661,7 @@ function fitCamPreview() {
 async function startCamStream(mode) {
   document.body.classList.add('camera-open');
   setCameraChrome(true);
+  syncCamViewportSize();
   const wantedKey = camKeyFor(mode);
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStreamAlive() && camStreamKey === wantedKey) {
@@ -4735,6 +4736,15 @@ function setCamModeUI(mode) {
   $('cam-rec-info').hidden = camMode !== 'video';
   $('cam-shutter').setAttribute('aria-label',
     camMode === 'video' ? 'Bấm quay video' : 'Chụp một tấm');
+  const nativeBtn = $('cam-native');
+  if (nativeBtn) {
+    nativeBtn.setAttribute('aria-label', camMode === 'video'
+      ? 'Quay bằng Camera iPhone cho HDR' : 'Chụp bằng Camera iPhone cho HDR/chế độ đêm');
+    nativeBtn.title = camMode === 'video' ? 'Camera iPhone · quay HDR' : 'Camera iPhone · HDR/đêm';
+  }
+  const fallbackBtn = $('cam-fallback-native');
+  if (fallbackBtn) fallbackBtn.textContent = camMode === 'video'
+    ? 'Quay bằng Camera iPhone' : 'Chụp bằng Camera iPhone';
   renderCamStrip();
   setCamSaved('');
 }
@@ -5153,10 +5163,21 @@ async function handleCamOrientationChange() {
     }
   } finally { camOrientationRestarting = false; }
 }
+function syncCamViewportSize() {
+  // Ép khung camera đúng kích thước viewport thật sau xoay: iOS PWA
+  // hay giữ 100dvh của hướng cũ, làm dải nút nằm ngoài màn hình.
+  const box = $('camera');
+  if (!box || box.hidden) return;
+  const vv = window.visualViewport;
+  const w = Math.round((vv && vv.width) || window.innerWidth || 0);
+  const h = Math.round((vv && vv.height) || window.innerHeight || 0);
+  if (w > 0 && h > 0) { box.style.width = w + 'px'; box.style.height = h + 'px'; }
+  fitCamPreview();
+}
 function scheduleCamOrientationCheck() {
-  // iOS PWA cập nhật viewport chậm sau xoay: fit nhiều mốc, chỉ restart
-  // stream một lần khi hướng đã ổn định.
-  [0, 120, 350, 700].forEach(ms => setTimeout(fitCamPreview, ms));
+  // iOS PWA cập nhật viewport chậm sau xoay: đồng bộ kích thước + fit
+  // nhiều mốc, chỉ restart stream một lần khi hướng đã ổn định.
+  [0, 120, 350, 700].forEach(ms => setTimeout(syncCamViewportSize, ms));
   if (camOrientationTimer) clearTimeout(camOrientationTimer);
   camOrientationTimer = setTimeout(handleCamOrientationChange, 260);
 }
@@ -5174,10 +5195,13 @@ function bindCamera() {
   });
   $('cam-cancel-rec').addEventListener('click', cancelRecorder);
   $('cam-done').addEventListener('click', () => closeCamera(true, 'save'));
-  $('cam-native').addEventListener('click', async () => {
-    await closeCamera(false); $('camera-input').click();
-  });
-  $('cam-fallback-native').addEventListener('click', async () => { await closeCamera(false); $('camera-input').click(); });
+  const openNativeCamera = () => {
+    const inputId = camMode === 'video' ? 'video-camera-input' : 'camera-input';
+    closeCamera(false);
+    $(inputId).click();
+  };
+  $('cam-native').addEventListener('click', openNativeCamera);
+  $('cam-fallback-native').addEventListener('click', openNativeCamera);
   $('cam-fallback-gallery').addEventListener('click', async () => { await closeCamera(false); $('gallery-input').click(); });
   $('cam-strip').addEventListener('click', async (e) => {
     const del = e.target.closest('.cam-thumb-del');
@@ -5227,6 +5251,7 @@ function bindCamera() {
   window.addEventListener('resize', scheduleCamOrientationCheck);
   window.addEventListener('orientationchange', scheduleCamOrientationCheck);
   if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleCamOrientationCheck);
+  window.addEventListener('orientationchange', () => { camPointers.clear(); camPinchStart = null; camMultiTouch = false; camTouchStart = null; });
   let camTouchStart = null, camMultiTouch = false;
   const camPointers = new Map();
   let camPinchStart = null;
@@ -5595,6 +5620,7 @@ function bind() {
     renderQueue(); processQueue();
   });
   $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),350); });
+  $('video-camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('video-camera-input').click(),350); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('record-btn').addEventListener('click', openRecorder);
   $('retry-btn').addEventListener('click', () => processQueue(true));

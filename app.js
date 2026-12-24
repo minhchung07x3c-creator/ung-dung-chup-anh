@@ -4529,7 +4529,7 @@ function setCameraChrome(on) {
   // liền với cảnh quay, hết dải xám mờ; đóng camera trả lại màu app.
   document.documentElement.classList.toggle('camera-chrome', Boolean(on));
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = on ? '#000000' : (currentTheme() === 'dark' ? '#0b1020' : '#241a16');
+  if (meta) meta.content = on ? '#000000' : (currentTheme() === 'dark' ? '#0b1020' : '#eef6fe');
 }
 function stopCameraStream() {
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
@@ -5769,7 +5769,7 @@ function applyTheme(theme, save) {
       : 'Đang giao diện sáng, chạm để chuyển tối');
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = document.documentElement.classList.contains('camera-chrome') ? '#000000' : (t === 'dark' ? '#0b1020' : '#241a16');
+  if (meta) meta.content = document.documentElement.classList.contains('camera-chrome') ? '#000000' : (t === 'dark' ? '#0b1020' : '#eef6fe');
   if (save) {
     try { localStorage.setItem('bfph-theme', t); } catch (_) {}
   }

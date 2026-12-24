@@ -2797,18 +2797,11 @@ function closeLightbox() {
   lightboxItemId = '';
   lightboxDriveUrl = '';
   lightboxRetry = false;
-  // Đóng xem lớn quay lại đúng vị trí/lọc đang xem.
-  try { window.scrollTo(0, lightboxScrollY); } catch (_) {}
-  // v75: thoát xem ảnh banner mờ — bỏ trạng thái cuộn và ép banner
-  // raster lại ở tỉ lệ thật (WebKit hay giữ lớp cũ sau pinch/lightbox).
+  // v77: banner co dinh - dong xem anh KHONG scrollTo, KHONG an/hien
+  // banner, KHONG doi khoa doc: banner dung yen nguyen vi tri va net
+  // nhu truoc khi mo anh. Chi bo trang thai cuon sot.
   document.body.classList.remove('is-scrolling');
-  const hero = document.querySelector('.hero');
-  if (hero) {
-    hero.style.transform = 'translateZ(0)';
-    requestAnimationFrame(() => requestAnimationFrame(() => {
-      hero.style.transform = '';
-    }));
-  }
+  if (window.__bfSyncAppPortraitLock) window.__bfSyncAppPortraitLock();
 }
 function sentLog() {
   try { return JSON.parse(localStorage.getItem('bfph-sent-log') || '[]'); }
@@ -4451,9 +4444,11 @@ function camNativeAppliedZoom() {
 }
 function camDigitalZoom() {
   const d = camZoom / camNativeAppliedZoom();
-  // O 1x tro len khong bao gio thu nho preview (native min > 1 tung lam
-  // khung quay co giua man); chi .5 moi thu nho de mo phong goc rong.
-  return camZoom >= 1 ? Math.max(1, d) : d;
+  // v77: preview KHONG BAO GIO thu nho duoi 1x, ke ca .5 va khi doi
+  // ANH<->VIDEO native zoom lech nhau (anh anh gui 25/12: quay 4K khung
+  // co giua man). .5 chi doi nhan/native zoom neu Safari cap, canh van
+  // phu kin man nhu Camera iPhone, khong vien den co khung.
+  return Math.max(1, d);
 }
 function paintCamZoom() {
   const preview = $('cam-preview');
@@ -4808,6 +4803,11 @@ async function switchCamMode(mode) {
   // tắt stream cũ, giao diện vẫn đổi ngay, không trạng thái nửa vời.
   const saving = recBackgroundJobs.size
     ? Promise.all([...recBackgroundJobs].map(j => j.stopPromise)) : null;
+  // v77: doi ANH<->VIDEO ve 1x sach: zoom/native zoom cua stream cu
+  // lech stream moi tung lam preview video co giua man, nut zoom bao 2
+  // ma canh nho. Anh vuot/cham zoom lai trong che do moi nhu iPhone mo lai.
+  camZoom = 1; camZoomMode = 1; camZoomFocus = { x: 0.5, y: 0.5 };
+  paintCamZoom();
   setCamModeUI(next);
   if (saving) setCamSaved('Đang lưu video nền…', 20000);
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
@@ -5323,9 +5323,13 @@ function bindCamera() {
     const type = (screen.orientation && screen.orientation.type) || '';
     const angle = typeof window.orientation === 'number' ? window.orientation : 0;
     const secondary = type === 'landscape-secondary' || angle === -90;
-    document.body.classList.toggle('app-doc-nguoc', landscape && !freeRotate);
-    document.body.classList.toggle('app-doc-nguoc-trai', landscape && !freeRotate && !secondary);
-    document.body.classList.toggle('app-doc-nguoc-phai', landscape && !freeRotate && secondary);
+    // v77: banner/main CO DINH kho doc ke ca khi camera/xem anh xoay
+    // ngang (hai lop do nam ngoai main, phu kin man). Truoc day mo
+    // lightbox la main bo xoay nguoc, dong lai xoay tiep -> banner
+    // dich vi tri va WebKit giu raster cu nen mo.
+    document.body.classList.toggle('app-doc-nguoc', landscape);
+    document.body.classList.toggle('app-doc-nguoc-trai', landscape && !secondary);
+    document.body.classList.toggle('app-doc-nguoc-phai', landscape && secondary);
     // Camera ngang kiểu iPhone: nghiêng ngược bên thì cột nút gương bên.
     document.body.classList.toggle('cam-ngang-phai', landscape && !!(cam && !cam.hidden) && secondary);
   };
@@ -5903,72 +5907,6 @@ function bindThemeToggle() {
     else if (mq.addListener) mq.addListener(onChange);
   } catch (_) {}
 }
-
-/* v76: giao diện trong suốt cũ thành tùy chọn trong Cài đặt.
-   Chỉ đổi dataset.ui + biến độ đặc; banner/thẻ dùng nền rgba trong suốt,
-   tuyệt đối không backdrop-filter/filter nên chữ banner vẫn nét. */
-function currentUiStyle() {
-  return document.documentElement.dataset.ui === 'glass' ? 'glass' : 'solid';
-}
-function currentGlassAlpha() {
-  let v = 68;
-  try { v = parseInt(localStorage.getItem('bfph-glass-alpha') || '68', 10); } catch (_) {}
-  if (!(v >= 45 && v <= 90)) v = 68;
-  return v;
-}
-function applyUiStyle(style, alpha, save) {
-  const ui = style === 'glass' ? 'glass' : 'solid';
-  let a = parseInt(alpha, 10);
-  if (!(a >= 45 && a <= 90)) a = 68;
-  document.documentElement.dataset.ui = ui;
-  document.documentElement.style.setProperty('--bf-glass-alpha', (a / 100).toFixed(2));
-  document.querySelectorAll('[data-ui-style]').forEach((b) => {
-    b.setAttribute('aria-pressed', b.dataset.uiStyle === ui ? 'true' : 'false');
-  });
-  const range = $('ui-glass-alpha');
-  if (range) range.value = String(a);
-  const val = $('ui-glass-alpha-value');
-  if (val) val.textContent = a + '%';
-  if (save) {
-    try {
-      localStorage.setItem('bfph-ui-style', ui);
-      localStorage.setItem('bfph-glass-alpha', String(a));
-    } catch (_) {}
-  }
-}
-function bindUiSettings() {
-  applyUiStyle(currentUiStyle(), currentGlassAlpha(), false);
-  const wrap = $('ui-settings-wrap');
-  const openBtn = $('ui-settings-btn');
-  if (!wrap || !openBtn) return;
-  const close = () => { wrap.hidden = true; };
-  openBtn.addEventListener('click', () => {
-    applyUiStyle(currentUiStyle(), currentGlassAlpha(), false);
-    wrap.hidden = false;
-  });
-  $('ui-settings-close').addEventListener('click', close);
-  $('ui-settings-backdrop').addEventListener('click', close);
-  document.querySelectorAll('[data-ui-style]').forEach((b) => {
-    b.addEventListener('click', () => applyUiStyle(b.dataset.uiStyle, currentGlassAlpha(), true));
-  });
-  $('ui-glass-alpha').addEventListener('input', (e) => {
-    applyUiStyle('glass', e.target.value, true);
-  });
-  $('ui-change-bg').addEventListener('click', () => {
-    applyUiStyle('glass', currentGlassAlpha(), true);
-    const f = $('bf-bg-file');
-    if (f) f.click();
-  });
-  $('ui-reset-bg').addEventListener('click', () => {
-    try { localStorage.removeItem('bf-bg-custom'); } catch (_) {}
-    document.documentElement.style.removeProperty('--bf-bg');
-    document.documentElement.style.removeProperty('--bf-bg-v55');
-    applyUiStyle('glass', currentGlassAlpha(), true);
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !wrap.hidden) close();
-  });
-}
 function renderNet() {
   $('net-status').textContent = navigator.onLine ? '' : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
   $('net-status').hidden = navigator.onLine;
@@ -5983,7 +5921,6 @@ async function init() {
   bind();
   bindFrameLockAndPerf();
   bindThemeToggle();
-  bindUiSettings();
   setTab('capture');
   updateFxMode();
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();

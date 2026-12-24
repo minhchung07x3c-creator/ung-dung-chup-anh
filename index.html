@@ -28,7 +28,7 @@ if(m)m.content='#241a16';}catch(e){document.documentElement.dataset.theme='light
 <meta name="apple-mobile-web-app-title" content="Hiện trường PRO">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@300;400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=57">
+<link rel="stylesheet" href="style.css?v=58">
 <link rel="stylesheet" href="diary.css?v=57">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
@@ -158,8 +158,8 @@ document.documentElement.style.setProperty('--bf-bg-v55','url("'+bg+'")');}
       </div>
       <label class="btn gallery" for="gallery-input"><span class="line-icon icon-gallery" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="13" height="13" rx="2.5"/><path d="M4 16V6.5A2.5 2.5 0 0 1 6.5 4H16"/><circle cx="11.5" cy="11.5" r="1.5"/><path d="m8 18 3.5-3.5 2.5 2.5 2-2 3 3"/></svg></span><span>Chọn ảnh / video</span></label>
     </div>
-    <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" hidden>
-    <input id="video-input" type="file" accept="video/*,.mov,.mp4" capture="environment" hidden>
+    <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none">
+    <input id="video-input" type="file" accept="video/*,.mov,.mp4" capture="environment" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0;pointer-events:none">
     <input id="gallery-input" type="file" accept="image/*,video/*,.heic,.heif,.mov,.mp4" multiple hidden>
     <p id="draft-cloud" class="draft-cloud"><span class="line-icon icon-check draft-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.4 2.5 2.5 5-5.4"/></svg></span><span id="draft-cloud-text">Nháp tự lưu trên máy, đóng app mở lại vẫn còn</span></p>
     <div id="staging" hidden>
@@ -530,7 +530,7 @@ document.documentElement.style.setProperty('--bf-bg-v55','url("'+bg+'")');}
   });
 })();
 </script>
-<script src="app.js?v=57"></script>
+<script src="app.js?v=58"></script>
 <script src="diary.js?v=57"></script>
 </body>
 </html>

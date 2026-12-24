@@ -5252,8 +5252,52 @@ function bind() {
     $('category-form').hidden = true;
     renderQueue(); processQueue();
   });
-  $('camera-input').addEventListener('change', (e) => { const files=[...e.target.files]; e.target.value=''; if(files.length) $('camera-input').click(); addPhotos(files); });
-  $('video-input').addEventListener('change', (e) => { const files=[...e.target.files]; e.target.value=''; if(files.length) $('video-input').click(); addPhotos(files); });
+  // v58 vòng Camera iPhone: iOS chặn web tự mở lại camera sau khi bấm
+  // "Sử dụng ảnh" (không còn chạm tay) và không cho đổi chữ Làm lại/Sử dụng
+  // ảnh của iOS. Thử tự mở lại ngay; nếu iOS chặn thì hiện lớp của app:
+  // trái là Xong (thay vị trí Làm lại), chạm màn hình/nút phải là chụp tiếp.
+  let nativeLoop = { kind: 'photo', count: 0, timer: 0 };
+  function showNativeLoop() {
+    let layer = $('native-loop');
+    if (!layer) {
+      layer = document.createElement('div'); layer.id = 'native-loop';
+      layer.innerHTML = '<label id="native-loop-next" for="camera-input">' +
+        '<span id="native-loop-count"></span><span id="native-loop-title"></span>' +
+        '<span id="native-loop-hint">Chạm màn hình để tiếp tục</span></label>' +
+        '<button id="native-loop-done" type="button">Xong</button>' +
+        '<label id="native-loop-use" for="camera-input">Chụp tiếp</label>';
+      const st = document.createElement('style');
+      st.textContent = '#native-loop{position:fixed;inset:0;z-index:9999;background:#000;color:#fff;font-family:inherit}' +
+        '#native-loop-next{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;cursor:pointer;-webkit-tap-highlight-color:transparent}' +
+        '#native-loop-count{font-size:17px;opacity:.75}#native-loop-title{font-size:30px;font-weight:700}' +
+        '#native-loop-hint{font-size:16px;opacity:.65}' +
+        '#native-loop-done,#native-loop-use{position:absolute;bottom:calc(28px + env(safe-area-inset-bottom));font-size:19px;padding:14px 22px;cursor:pointer;-webkit-tap-highlight-color:transparent}' +
+        '#native-loop-done{left:18px;background:none;border:0;color:#fff;font-family:inherit}' +
+        '#native-loop-use{right:18px;color:#ffd60a;font-weight:700}';
+      document.head.appendChild(st); document.body.appendChild(layer);
+      $('native-loop-done').addEventListener('click', () => { layer.hidden = true; nativeLoop.count = 0; });
+    }
+    const inputId = nativeLoop.kind === 'video' ? 'video-input' : 'camera-input';
+    $('native-loop-next').htmlFor = inputId; $('native-loop-use').htmlFor = inputId;
+    $('native-loop-count').textContent = 'Đã dùng ' + nativeLoop.count + (nativeLoop.kind === 'video' ? ' video' : ' ảnh');
+    $('native-loop-title').textContent = nativeLoop.kind === 'video' ? 'Quay tiếp' : 'Chụp tiếp';
+    $('native-loop-use').textContent = nativeLoop.kind === 'video' ? 'Quay tiếp' : 'Chụp tiếp';
+    layer.hidden = false;
+  }
+  function nativeLoopChange(kind, e) {
+    const files = [...e.target.files]; e.target.value = '';
+    if (!files.length) return;
+    if (nativeLoop.kind !== kind) nativeLoop.count = 0;
+    nativeLoop.kind = kind; nativeLoop.count += files.length;
+    addPhotos(files);
+    // Thử tự quay lại camera ngay (một số bản iOS cho phép); iOS chặn thì
+    // lớp Xong/Chụp tiếp hiện sau 450ms, chạm một cái là vào camera tiếp.
+    try { $(kind === 'video' ? 'video-input' : 'camera-input').click(); } catch (_) {}
+    clearTimeout(nativeLoop.timer);
+    nativeLoop.timer = setTimeout(showNativeLoop, 450);
+  }
+  $('camera-input').addEventListener('change', (e) => nativeLoopChange('photo', e));
+  $('video-input').addEventListener('change', (e) => nativeLoopChange('video', e));
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('record-btn').addEventListener('click', () => $('video-input').click());
   $('retry-btn').addEventListener('click', () => processQueue(true));

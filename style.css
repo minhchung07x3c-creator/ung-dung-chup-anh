@@ -2037,3 +2037,92 @@ html[data-theme="dark"] body{background-image:linear-gradient(rgba(5,8,18,.52) 0
 html[data-theme="dark"] .hero{background:rgba(13,18,34,.72);-webkit-backdrop-filter:none;backdrop-filter:none}
 #cam-top,#cam-top-actions button{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
 #cam-preview{transform-origin:50% 50%;will-change:transform}
+
+/* v63: vuốt ngang ổn định — vùng trống của dải trên/dưới cho ngón tay
+   xuyên xuống preview để pinch không mất ngón thứ hai; nút vẫn bấm được.
+   Giao diện/bố cục giữ nguyên. */
+#cam-top,#cam-bottom{pointer-events:none}
+#cam-top button,#cam-bottom button,#cam-strip{pointer-events:auto}
+#cam-preview{touch-action:none}
+
+/* v63: ảnh Lịch sử/BuildFlow vuốt hai ngón phóng to — khung nhận cử chỉ,
+   ảnh transform theo ngón tay; giao diện/bố cục giữ nguyên. */
+#lightbox-media .vip-photo-frame{touch-action:none}
+#lightbox-media .vip-photo{transform-origin:50% 50%;will-change:transform;-webkit-user-drag:none;user-select:none;-webkit-user-select:none}
+
+/* v63: xem ảnh Lịch sử/BuildFlow gần full màn — ảnh chiếm tối đa
+   chiều rộng/chiều cao thật của máy, không cắt ảnh; tên ảnh và nút
+   Mở trên Drive nổi phía dưới, nút đóng giữ góc trên phải. */
+#lightbox{padding:0;gap:0;justify-content:stretch}
+#lightbox-media{position:absolute;inset:0;width:100%;height:100dvh;
+  max-width:none;max-height:none;display:grid;place-items:center;overflow:hidden}
+#lightbox-media .vip-photo-frame{max-width:100vw;max-height:100dvh;
+  border:0;border-radius:0;box-shadow:none;background:transparent}
+#lightbox-media .vip-photo-frame .vip-photo{display:block;width:auto;height:auto;
+  max-width:100vw;max-height:100dvh;object-fit:contain;border-radius:0;box-shadow:none}
+#lightbox-caption{position:absolute;z-index:4;left:12px;right:12px;
+  bottom:calc(env(safe-area-inset-bottom) + 78px);max-width:none;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+#lightbox-select{position:absolute;z-index:4;left:50%;
+  bottom:calc(env(safe-area-inset-bottom) + 16px);transform:translateX(-50%);
+  min-width:min(220px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
+#lightbox-close{z-index:5}
+#lightbox-select:active{transform:translateX(-50%) scale(.96)}
+#lightbox:has(#lightbox-select[hidden]) #lightbox-caption{bottom:calc(env(safe-area-inset-bottom) + 16px)}
+
+/* v63 trị dứt điểm vệt mờ trên cùng (ngoài app + camera):
+   Nguyên nhân gốc không phải hero: ảnh nền --bf-bg vốn là ảnh mờ sẵn,
+   lại được sơn cả lên html lẫn body, cộng viewport-fit=cover và
+   status bar black-translucent nên ảnh mờ tràn lên vùng đồng hồ/
+   Dynamic Island. Lớp phủ v62 trong suốt ở đỉnh càng lộ nguyên vệt.
+   Chữa tận gốc, giữ nguyên bố cục/kích thước/màu tổng thể:
+   1) html chỉ còn màu đặc, không sơn ảnh mờ (hết lộ ở overscroll/
+      safe-area khi body ngắn hơn màn hình thật).
+   2) body phủ một dải đặc đúng chiều cao safe-area trên + 6px đệm
+      của main, nằm trên ảnh nền; từ mép trên hero trở xuống ảnh nền
+      và giao diện giữ nguyên. Đồng hồ/icon trắng vẫn rõ trên dải tối.
+   3) hero đặc hẳn, không còn ảnh mờ xuyên qua thẻ trên cùng.
+   4) dải trên camera bỏ gradient mờ và mọi backdrop blur còn sót
+      (kể cả nút đóng/nút trạng thái), nút giữ nền tối bán trong suốt. */
+html{background-color:#241a16;background-image:none}
+html[data-theme="dark"]{background-color:#0b1020;background-image:none}
+body{
+  background-color:#241a16;
+  background-image:
+    linear-gradient(#241a16,#241a16),
+    linear-gradient(rgba(255,246,235,0) 0,rgba(255,246,235,.34) 180px),
+    var(--bf-bg);
+  background-size:100% calc(env(safe-area-inset-top) + 6px),cover,cover;
+  background-position:50% 0,50% 10%,50% 10%;
+  background-repeat:no-repeat,no-repeat,no-repeat;
+}
+html[data-theme="dark"] body{
+  background-color:#0b1020;
+  background-image:
+    linear-gradient(#0b1020,#0b1020),
+    linear-gradient(rgba(5,8,18,.52) 0,rgba(5,8,18,.66) 180px),
+    var(--bf-bg);
+}
+.hero{background:#fffdf8;-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-theme="dark"] .hero{background:#0d1222;-webkit-backdrop-filter:none;backdrop-filter:none}
+#cam-top{background:none}
+#cam-close,#cam-top-actions button,#cam-rec-info{
+  -webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+
+/* v63 quay/chụp ngang: điều khiển gọn theo chiều cao thấp, không che
+   gần hết cảnh; bố cục dọc giữ nguyên. Safe-area hai bên Dynamic Island. */
+@media (orientation:landscape) and (max-height:520px){
+  #cam-top{padding:calc(env(safe-area-inset-top) + 6px)
+    max(12px,env(safe-area-inset-right)) 6px max(12px,env(safe-area-inset-left))}
+  #cam-bottom{gap:5px;padding:8px max(14px,env(safe-area-inset-right))
+    calc(env(safe-area-inset-bottom) + 8px) max(14px,env(safe-area-inset-left))}
+  #cam-zoom button{min-width:34px;padding:4px 8px}
+  #cam-mode{gap:20px}
+  #cam-mode button{font-size:11px}
+  #cam-shutter{width:62px;height:62px}
+  #cam-shutter span{width:48px;height:48px}
+  #camera.recording #cam-shutter span{width:26px;height:26px}
+  .cam-thumb{width:42px;height:42px}
+  #cam-done{padding:9px 13px}
+  #lightbox-caption{bottom:calc(env(safe-area-inset-bottom) + 62px)}
+}

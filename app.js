@@ -537,12 +537,35 @@ function readVideoQuality(storage) {
 }
 let videoQuality = readVideoQuality();
 let lastVideoSettings = null;
-function videoConstraintsForQuality(q) {
+function videoConstraintsForQuality(q, landscape) {
   const v = VIDEO_QUALITIES[normalizeVideoQuality(q)];
+  const size = camOrientedSize(v.width, v.height,
+    landscape == null ? (typeof window !== 'undefined' && window.innerWidth > window.innerHeight) : landscape);
   return { facingMode: 'environment',
-    width: { ideal: v.width, max: v.width },
-    height: { ideal: v.height, max: v.height },
+    width: { ideal: size.width, max: Math.max(v.width, v.height) },
+    height: { ideal: size.height, max: Math.max(v.width, v.height) },
+    aspectRatio: { ideal: size.width / size.height },
     frameRate: { ideal: v.frameRate, max: 60 } };
+}
+/* camOrientation:start */
+function camViewportLandscape(w, h) { return Number(w) > Number(h); }
+function camOrientedSize(longSide, shortSide, landscape) {
+  return landscape ? { width: longSide, height: shortSide }
+    : { width: shortSide, height: longSide };
+}
+function camVisibleSourceRect(vw, vh, boxW, boxH, left, top, previewW, previewH) {
+  const x0 = Math.min(vw, Math.max(0, (-left / previewW) * vw));
+  const y0 = Math.min(vh, Math.max(0, (-top / previewH) * vh));
+  const x1 = Math.min(vw, Math.max(x0, ((boxW - left) / previewW) * vw));
+  const y1 = Math.min(vh, Math.max(y0, ((boxH - top) / previewH) * vh));
+  return { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) };
+}
+/* camOrientation:end */
+function camIsLandscape() {
+  const box = $('camera');
+  const w = (box && !box.hidden && box.clientWidth) || window.innerWidth || 0;
+  const h = (box && !box.hidden && box.clientHeight) || window.innerHeight || 0;
+  return camViewportLandscape(w, h);
 }
 function actualVideoQualityLabel(settings) {
   const w = Number(settings && settings.width) || 0;
@@ -2383,6 +2406,124 @@ function stopLightboxMedia() {
   }
 }
 
+
+/* v63: xem ảnh Lịch sử/BuildFlow — vuốt hai ngón phóng to/thu nhỏ như
+   iPhone, kéo một ngón lia khi đã phóng, chạm đúp 1x/2.5x. Chỉ đổi
+   transform của ảnh trong khung, giao diện/bố cục giữ nguyên. */
+/* lbZoomMath:start */
+function lbClampScale(v) { return Math.min(5, Math.max(1, Number(v) || 1)); }
+function lbClampPan(v, frameSize, scale, renderedSize) {
+  // Ảnh ngang trong màn dọc (hoặc ngược lại) chỉ chiếm một phần khung
+  // object-fit:contain; chặn lia theo kích thước ảnh thật đang hiện,
+  // không theo toàn khung, để ảnh không trôi khỏi mép khi xoay máy.
+  const base = renderedSize > 0 ? Math.min(frameSize, renderedSize) : frameSize;
+  const max = Math.max(0, (base * scale - frameSize) / 2);
+  return Math.min(max, Math.max(-max, Number(v) || 0));
+}
+/* lbZoomMath:end */
+const lbZoom = { scale: 1, x: 0, y: 0, pointers: new Map(),
+  lastDistance: 0, lastMid: null, downAt: 0, downPos: null, moved: false,
+  lastTapAt: 0, bound: false };
+function lbPhotoImg() {
+  const media = $('lightbox-media');
+  const img = media && media.querySelector('.vip-photo-frame .vip-photo');
+  return img && !img.hidden ? img : null;
+}
+function paintLightboxZoom() {
+  const img = lbPhotoImg(); if (!img) return;
+  const frame = img.closest('.vip-photo-frame');
+  lbZoom.scale = lbClampScale(lbZoom.scale);
+  if (lbZoom.scale <= 1.01) { lbZoom.scale = 1; lbZoom.x = 0; lbZoom.y = 0; }
+  else if (frame) {
+    const rect = img.getBoundingClientRect();
+    const renderedW = lbZoom.scale > 0 ? rect.width / lbZoom.scale : frame.clientWidth;
+    const renderedH = lbZoom.scale > 0 ? rect.height / lbZoom.scale : frame.clientHeight;
+    lbZoom.x = lbClampPan(lbZoom.x, frame.clientWidth, lbZoom.scale, renderedW);
+    lbZoom.y = lbClampPan(lbZoom.y, frame.clientHeight, lbZoom.scale, renderedH);
+  }
+  img.style.transform = 'translate(' + lbZoom.x + 'px,' + lbZoom.y +
+    'px) scale(' + lbZoom.scale + ')';
+}
+function resetLightboxZoom() {
+  lbZoom.scale = 1; lbZoom.x = 0; lbZoom.y = 0;
+  lbZoom.pointers.clear(); lbZoom.lastDistance = 0; lbZoom.lastMid = null;
+  lbZoom.lastTapAt = 0;
+  const img = lbPhotoImg(); if (img) img.style.transform = '';
+}
+function bindLightboxZoom() {
+  if (lbZoom.bound) return;
+  const media = $('lightbox-media'); if (!media) return;
+  lbZoom.bound = true;
+  const pos = (e) => ({ x: e.clientX, y: e.clientY });
+  media.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest || !e.target.closest('.vip-photo-frame')) return;
+    if (!lbPhotoImg()) return;
+    e.preventDefault();
+    try { media.setPointerCapture(e.pointerId); } catch (_) {}
+    lbZoom.pointers.set(e.pointerId, pos(e));
+    if (lbZoom.pointers.size === 1) {
+      lbZoom.downAt = Date.now(); lbZoom.downPos = pos(e); lbZoom.moved = false;
+    } else if (lbZoom.pointers.size === 2) {
+      const pts = [...lbZoom.pointers.values()];
+      lbZoom.lastDistance = pinchDistance(pts[0], pts[1]);
+      lbZoom.lastMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      lbZoom.moved = true;
+    }
+  });
+  media.addEventListener('pointermove', (e) => {
+    if (!lbZoom.pointers.has(e.pointerId)) return;
+    e.preventDefault();
+    const prev = lbZoom.pointers.get(e.pointerId);
+    lbZoom.pointers.set(e.pointerId, pos(e));
+    if (lbZoom.pointers.size === 2) {
+      const pts = [...lbZoom.pointers.values()];
+      const distance = pinchDistance(pts[0], pts[1]);
+      const mid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+      lbZoom.scale = lbClampScale(
+        pinchZoomStep(lbZoom.scale, lbZoom.lastDistance, distance));
+      if (lbZoom.lastMid) {
+        lbZoom.x += mid.x - lbZoom.lastMid.x;
+        lbZoom.y += mid.y - lbZoom.lastMid.y;
+      }
+      lbZoom.lastDistance = distance; lbZoom.lastMid = mid; lbZoom.moved = true;
+      paintLightboxZoom();
+    } else if (lbZoom.pointers.size === 1 && lbZoom.scale > 1) {
+      lbZoom.x += e.clientX - prev.x; lbZoom.y += e.clientY - prev.y;
+      if (lbZoom.downPos && Math.hypot(e.clientX - lbZoom.downPos.x,
+          e.clientY - lbZoom.downPos.y) > 12) lbZoom.moved = true;
+      paintLightboxZoom();
+    }
+  });
+  const endPointer = (e) => {
+    if (!lbZoom.pointers.has(e.pointerId)) return;
+    const wasSingle = lbZoom.pointers.size === 1;
+    lbZoom.pointers.delete(e.pointerId);
+    if (lbZoom.pointers.size === 2) {
+      const pts = [...lbZoom.pointers.values()];
+      lbZoom.lastDistance = pinchDistance(pts[0], pts[1]);
+      lbZoom.lastMid = { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 };
+    } else { lbZoom.lastDistance = 0; lbZoom.lastMid = null; }
+    if (wasSingle && !lbZoom.moved && Date.now() - lbZoom.downAt < 300) {
+      const now = Date.now();
+      if (now - lbZoom.lastTapAt < 350) {
+        lbZoom.lastTapAt = 0;
+        lbZoom.scale = lbZoom.scale > 1 ? 1 : 2.5;
+        if (lbZoom.scale === 1) { lbZoom.x = 0; lbZoom.y = 0; }
+        paintLightboxZoom();
+      } else lbZoom.lastTapAt = now;
+    }
+    if (!lbZoom.pointers.size) paintLightboxZoom();
+  };
+  media.addEventListener('pointerup', endPointer);
+  media.addEventListener('pointercancel', endPointer);
+  // Xoay ngang/dọc khi đang xem ảnh phóng to: tính lại chặn lia theo
+  // khung mới, giữ mức zoom, không để ảnh lệch/trôi khỏi màn.
+  const repaint = () => requestAnimationFrame(paintLightboxZoom);
+  window.addEventListener('resize', repaint);
+  window.addEventListener('orientationchange', () => setTimeout(paintLightboxZoom, 160));
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', repaint);
+}
+
 // v25: trình phát Liquid Glass VIP — khung kính, viên tên file, nút phát lớn,
 // thanh điều khiển kính nổi (tua cam-vàng/thời gian/toàn màn hình gốc iPhone).
 function fmtPlayerTime(sec) {
@@ -2590,6 +2731,8 @@ function openLightbox(it) {
   const box = $('lightbox'); const media = $('lightbox-media');
   if (!box || !media || !it) return;
   stopLightboxMedia();
+  bindLightboxZoom();
+  resetLightboxZoom();
   lightboxItemId = it.id;
   lightboxScrollY = window.scrollY || 0;
   const driveId = it.driveId || '';
@@ -2632,6 +2775,7 @@ function openLightbox(it) {
   box.hidden = false;
 }
 function closeLightbox() {
+  resetLightboxZoom();
   stopLightboxMedia();
   hideBusy();
   const box = $('lightbox');
@@ -4073,6 +4217,15 @@ async function toggleRecording() {
   }
   if (recStarting) return;
   if (!camStream) { toast('Camera chưa sẵn sàng.'); return; }
+  if (camKeyFor('video') !== camStreamKey) {
+    // Xoay ngang trước khi bấm quay: mở stream đúng hướng trước, file
+    // video ngang thật thay vì preview ngang nhưng file dọc.
+    recStarting = true;
+    try { await startCamStream('video'); }
+    catch (err) { toast('Chưa xoay được camera quay video: ' + ((err && err.message) || err), 9000); return; }
+    finally { recStarting = false; }
+    if (!camStream) { toast('Camera chưa sẵn sàng.'); return; }
+  }
   recStream = camStream;
   recStarting = true;
   const mime = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm']
@@ -4249,6 +4402,7 @@ const CAM_ZOOM_LEVELS = [0.5, 1, 2, 5];
 let camZoom = 1, camZoomMode = 1, camNativeZoom = null;
 let camZoomFocus = { x: 0.5, y: 0.5 };
 let camZoomApplying = false, camZoomPending = false;
+let camOrientationTimer = null, camOrientationRestarting = false;
 function clampCamZoom(v, min, max) { return Math.min(max, Math.max(min, v)); }
 /* modeForZoom:start */
 function modeForZoom(z, prev) {
@@ -4261,6 +4415,15 @@ function modeForZoom(z, prev) {
   return 0.5;
 }
 /* modeForZoom:end */
+/* pinchMath:start */
+// Khoảng cách hai ngón không phụ thuộc hướng: vuốt ngang, dọc, chéo hay
+// xoay tay mà khoảng cách không đổi thì zoom không đổi.
+function pinchDistance(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function pinchZoomStep(zoom, lastDistance, distance) {
+  if (!(lastDistance > 0) || !(distance > 0)) return zoom;
+  return zoom * distance / lastDistance;
+}
+/* pinchMath:end */
 function camNativeAppliedZoom() {
   return camNativeZoom ? clampCamZoom(camZoom, camNativeZoom.min, camNativeZoom.max) : 1;
 }
@@ -4356,7 +4519,7 @@ function renderCamStrip() {
   updateCamHeader();
 }
 function camKeyFor(mode) {
-  return mode === 'video' ? `video|${videoQuality}|${audioMode}` : 'photo';
+  return (mode === 'video' ? `video|${videoQuality}|${audioMode}` : 'photo') + '|' + (camIsLandscape() ? 'landscape' : 'portrait');
 }
 function camStreamAlive() {
   return Boolean(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'));
@@ -4366,7 +4529,7 @@ function setCameraChrome(on) {
   // liền với cảnh quay, hết dải xám mờ; đóng camera trả lại màu app.
   document.documentElement.classList.toggle('camera-chrome', Boolean(on));
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = on ? '#000000' : (currentTheme() === 'dark' ? '#0b1020' : '#eef2f5');
+  if (meta) meta.content = on ? '#000000' : (currentTheme() === 'dark' ? '#0b1020' : '#241a16');
 }
 function stopCameraStream() {
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
@@ -4519,7 +4682,7 @@ async function startCamStream(mode) {
       try {
         const got = await requestCamStream(
           c => navigator.mediaDevices.getUserMedia(c),
-          videoConstraintsForQuality(q), audioMode);
+          videoConstraintsForQuality(q, camIsLandscape()), audioMode);
         camStream = got.stream;
         lastAudioSettings = got.settings;
         if (got.fellBack) {
@@ -4535,8 +4698,10 @@ async function startCamStream(mode) {
     }
     if (!camStream) throw lastErr || new Error('không mở được camera quay video');
   } else {
+    const photoSize = camOrientedSize(4032, 3024, camIsLandscape());
     const videoConstraints = { facingMode: { ideal: 'environment' },
-      width: { ideal: 4032 }, height: { ideal: 3024 } };
+      width: { ideal: photoSize.width }, height: { ideal: photoSize.height },
+      aspectRatio: { ideal: photoSize.width / photoSize.height } };
     camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
     lastAudioSettings = null;
   }
@@ -4652,10 +4817,17 @@ async function capturePhoto() {
   try {
     const canvas = document.createElement('canvas');
     const digitalZoom = Math.max(1, camDigitalZoom());
-    const cropW = Math.max(1, Math.round(video.videoWidth / digitalZoom));
-    const cropH = Math.max(1, Math.round(video.videoHeight / digitalZoom));
-    const cropX = Math.round(clampCamZoom(camZoomFocus.x * video.videoWidth - cropW / 2, 0, video.videoWidth - cropW));
-    const cropY = Math.round(clampCamZoom(camZoomFocus.y * video.videoHeight - cropH / 2, 0, video.videoHeight - cropH));
+    const box = $('camera');
+    const visible = camVisibleSourceRect(video.videoWidth, video.videoHeight,
+      box.clientWidth || window.innerWidth, box.clientHeight || window.innerHeight,
+      video.offsetLeft, video.offsetTop, video.offsetWidth || box.clientWidth,
+      video.offsetHeight || box.clientHeight);
+    const cropW = Math.max(1, Math.round(visible.width / digitalZoom));
+    const cropH = Math.max(1, Math.round(visible.height / digitalZoom));
+    const cropX = Math.round(clampCamZoom(camZoomFocus.x * video.videoWidth - cropW / 2,
+      visible.x, visible.x + visible.width - cropW));
+    const cropY = Math.round(clampCamZoom(camZoomFocus.y * video.videoHeight - cropH / 2,
+      visible.y, visible.y + visible.height - cropH));
     canvas.width = cropW;
     canvas.height = cropH;
     canvas.getContext('2d').drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
@@ -4958,6 +5130,36 @@ function flyThumbToStrip(item) {
   } catch (_) {}
 }
 
+async function handleCamOrientationChange() {
+  fitCamPreview();
+  const box = $('camera');
+  if (!box || box.hidden || !camStreamAlive()) return;
+  const wantedKey = camKeyFor(camMode);
+  if (wantedKey === camStreamKey || camOrientationRestarting) return;
+  // Đang quay: không đổi stream giữa file (dễ đứt/hỏng đoạn); preview
+  // vẫn fit + pinch zoom tiếp, dừng quay xong mở lại sẽ theo hướng mới.
+  if (isRecordingNow()) { setCamSaved('Đang quay: giữ hướng file hiện tại, zoom vẫn dùng được', 3500); return; }
+  camOrientationRestarting = true;
+  const token = camSessionToken;
+  try {
+    setCamSaved('Đang xoay camera theo máy…');
+    await startCamStream(camMode);
+    if (token === camSessionToken && !$('camera').hidden) {
+      fitCamPreview(); renderCamControls(true); setCamSaved('');
+    }
+  } catch (err) {
+    if (token === camSessionToken && !$('camera').hidden) {
+      showCamError('Xoay máy xong chưa mở lại được camera (' + ((err && err.message) || err) + '). Anh đóng camera mở lại nhé.');
+    }
+  } finally { camOrientationRestarting = false; }
+}
+function scheduleCamOrientationCheck() {
+  // iOS PWA cập nhật viewport chậm sau xoay: fit nhiều mốc, chỉ restart
+  // stream một lần khi hướng đã ổn định.
+  [0, 120, 350, 700].forEach(ms => setTimeout(fitCamPreview, ms));
+  if (camOrientationTimer) clearTimeout(camOrientationTimer);
+  camOrientationTimer = setTimeout(handleCamOrientationChange, 260);
+}
 function bindCamera() {
   bindAudioMode();
   bindVideoQuality();
@@ -5022,41 +5224,76 @@ function bindCamera() {
   const preview = $('cam-preview');
   preview.addEventListener('loadedmetadata', fitCamPreview);
   preview.addEventListener('resize', fitCamPreview);
-  window.addEventListener('resize', fitCamPreview);
-  window.addEventListener('orientationchange', () => setTimeout(fitCamPreview, 120));
-  let camTouchStart = null;
+  window.addEventListener('resize', scheduleCamOrientationCheck);
+  window.addEventListener('orientationchange', scheduleCamOrientationCheck);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', scheduleCamOrientationCheck);
+  let camTouchStart = null, camMultiTouch = false;
+  const camPointers = new Map();
+  let camPinchStart = null;
+  // Điểm neo tính theo kích thước bố cục (không theo khung đã scale) và
+  // cố định suốt một lượt vuốt: hình không trôi/bơi khi tay xoay hoặc
+  // điểm giữa hai ngón lệch ngang.
+  const camFocusAt = (midX, midY) => {
+    const box = $('camera').getBoundingClientRect();
+    const left = box.left + preview.offsetLeft;
+    const top = box.top + preview.offsetTop;
+    return {
+      x: preview.offsetWidth ? (midX - left) / preview.offsetWidth : 0.5,
+      y: preview.offsetHeight ? (midY - top) / preview.offsetHeight : 0.5
+    };
+  };
+  const beginCamPinch = () => {
+    if (camPointers.size !== 2) { camPinchStart = null; return; }
+    const pts = [...camPointers.values()];
+    camPinchStart = {
+      lastDistance: Math.max(1, pinchDistance(pts[0], pts[1])),
+      focus: camFocusAt((pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2)
+    };
+    camTouchStart = null;
+    camMultiTouch = true;
+    camSuppressFocusUntil = Date.now() + 600;
+  };
+  // Ngón thứ hai chạm bất cứ đâu trong camera (kể cả trên nút) cũng huỷ
+  // vuốt ngang đổi ẢNH/VIDEO, tránh pinch ngang làm lật chế độ.
+  $('camera').addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches.length > 1) {
+      camMultiTouch = true;
+      camTouchStart = null;
+      camSuppressFocusUntil = Date.now() + 600;
+    }
+  }, { passive: true, capture: true });
   preview.addEventListener('touchstart', (e) => {
     if (e.touches && e.touches.length > 1) {
+      camMultiTouch = true;
       camTouchStart = null;
       camSuppressFocusUntil = Date.now() + 600;
       return;
     }
+    if (camMultiTouch) { camTouchStart = null; return; }
     const t = e.changedTouches && e.changedTouches[0];
     camTouchStart = t ? { x: t.clientX, y: t.clientY } : null;
   }, { passive: true });
   preview.addEventListener('touchend', (e) => {
+    if (camMultiTouch) {
+      camTouchStart = null;
+      if (!e.touches || !e.touches.length) camMultiTouch = false;
+      return;
+    }
     const t = e.changedTouches && e.changedTouches[0];
     if (!t || !camTouchStart) return;
     const dx = t.clientX - camTouchStart.x;
     const dy = t.clientY - camTouchStart.y;
     camTouchStart = null;
-    // Vuốt ngang kiểu Camera gốc: vuốt phải sang VIDEO, vuốt trái sang ẢNH.
+    // Vuốt ngang một ngón kiểu Camera gốc: vuốt phải sang VIDEO, trái sang ẢNH.
     if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
     camSuppressFocusUntil = Date.now() + 450;
     switchCamMode(dx > 0 ? 'video' : 'photo');
   }, { passive: true });
-  const camPointers = new Map();
-  let camPinchStart = null;
-  const camPointerDistance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   preview.addEventListener('pointerdown', (e) => {
     camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     try { preview.setPointerCapture(e.pointerId); } catch (_) {}
-    if (camPointers.size === 2) {
-      const pts = [...camPointers.values()];
-      camPinchStart = { distance: Math.max(1, camPointerDistance(pts[0], pts[1])), zoom: camZoom };
-      camTouchStart = null;
-      camSuppressFocusUntil = Date.now() + 600;
-    }
+    if (camPointers.size === 2) beginCamPinch();
+    else if (camPointers.size > 2) { camPinchStart = null; camMultiTouch = true; camTouchStart = null; }
   });
   preview.addEventListener('pointermove', (e) => {
     if (!camPointers.has(e.pointerId)) return;
@@ -5064,18 +5301,20 @@ function bindCamera() {
     if (camPointers.size !== 2 || !camPinchStart) return;
     e.preventDefault();
     const pts = [...camPointers.values()];
-    const midX = (pts[0].x + pts[1].x) / 2;
-    const midY = (pts[0].y + pts[1].y) / 2;
-    const rect = preview.getBoundingClientRect();
-    setCamZoom(camPinchStart.zoom * camPointerDistance(pts[0], pts[1]) / camPinchStart.distance, {
-      x: rect.width ? (midX - rect.left) / rect.width : 0.5,
-      y: rect.height ? (midY - rect.top) / rect.height : 0.5
-    });
+    const distance = pinchDistance(pts[0], pts[1]);
+    // Zoom từng bước theo tỉ lệ khoảng cách vừa đổi: ngang/dọc/chéo/xoay
+    // tay như nhau, chạm trần 5× rồi thu lại ăn ngay, không vùng chết.
+    const next = pinchZoomStep(camZoom, camPinchStart.lastDistance, distance);
+    camPinchStart.lastDistance = Math.max(1, distance);
+    setCamZoom(next, camPinchStart.focus);
     camSuppressFocusUntil = Date.now() + 600;
   }, { passive: false });
   const endCamPointer = (e) => {
     camPointers.delete(e.pointerId);
-    if (camPointers.size < 2) camPinchStart = null;
+    // Ba ngón nhấc còn hai: neo lại từ mức hiện tại, pinch sống tiếp
+    // thay vì chết tới khi nhấc hết tay.
+    if (camPointers.size === 2) beginCamPinch();
+    else if (camPointers.size < 2) camPinchStart = null;
     if (!camPointers.size) camSuppressFocusUntil = Date.now() + 450;
   };
   preview.addEventListener('pointerup', endCamPointer);
@@ -5530,7 +5769,7 @@ function applyTheme(theme, save) {
       : 'Đang giao diện sáng, chạm để chuyển tối');
   }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = document.documentElement.classList.contains('camera-chrome') ? '#000000' : (t === 'dark' ? '#0b1020' : '#eef2f5');
+  if (meta) meta.content = document.documentElement.classList.contains('camera-chrome') ? '#000000' : (t === 'dark' ? '#0b1020' : '#241a16');
   if (save) {
     try { localStorage.setItem('bfph-theme', t); } catch (_) {}
   }

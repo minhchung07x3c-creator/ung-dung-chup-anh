@@ -2173,3 +2173,42 @@ html[data-theme="dark"] #send-confirm-sheet{
   background:rgba(13,18,34,.96);
   -webkit-backdrop-filter:none;backdrop-filter:none;
 }
+
+/* v68 giao diện app học: nền xanh rất nhạt đặc, thẻ trắng, màu vui rõ.
+   Chỉ đổi màu/nền/viền, giữ bố cục và mọi logic v64. */
+html{background:#eef6fe}
+body{background:#eef6fe;background-image:linear-gradient(180deg,#eef6fe,#f7fbff)}
+body::before,body::after{display:none!important}
+.hero{background:#fff;color:#102a43;border:1px solid #dbeafe;box-shadow:0 8px 24px rgba(37,99,235,.10);backdrop-filter:none}
+.hero h1{color:#102a43}.hero .pro{color:#f97316;font-size:1em;letter-spacing:0;vertical-align:baseline}
+.hero p,.hero .auth-status{color:#526d82}
+#pill-tabs{background:#fff;border:1px solid #dbeafe;box-shadow:0 6px 18px rgba(37,99,235,.08);backdrop-filter:none}
+.pill-tab{color:#334e68}.pill-tab.active{background:#6d28d9;color:#fff}
+.card,#picker-sheet,.busy-card,#send-confirm-sheet{background:#fff;border:1px solid #dbeafe;box-shadow:0 8px 24px rgba(37,99,235,.07);backdrop-filter:none}
+.field-label{color:#102a43}
+.picker-btn,.field-row input,.row input,select,textarea{background:#f1f6fb!important;border:1px solid #d7e3f0!important;color:#102a43!important}
+.btn.plus{background:#fff;border-color:#d7e3f0;color:#102a43}
+.cat-recent-chip{background:#fff;border:1px solid #d7e3f0;color:#102a43}
+.cat-recent-chip.active,.cat-recent-chip[aria-pressed="true"]{background:#f97316;border-color:#f97316;color:#fff}
+.capture-photo{background:#f3efff!important;border:1px solid #ddd6fe!important;color:#102a43!important}
+.capture-video{background:#fff1f2!important;border:1px solid #fecdd3!important;color:#102a43!important}
+.capture-action-sub{color:#526d82}
+.audio-mode-card,.video-quality-card{background:#fff;border:1px solid #dbeafe;backdrop-filter:none}
+.audio-mode-seg,.video-quality-seg{background:#eef2f7}
+.audio-mode-seg button[aria-pressed="true"]{background:#059669;color:#fff}
+.video-quality-seg button[aria-pressed="true"]{background:#f97316;color:#fff}
+.btn.gallery{background:#fff;border:1.5px dashed #93c5fd;color:#102a43}
+#staging{background:#fffbeb;border:1px solid #fde68a;border-radius:16px;padding:10px}
+.draft-cloud{color:#526d82}
+html[data-theme="dark"]{background:#0b1020}
+html[data-theme="dark"] body{background:#0b1020;background-image:none}
+html[data-theme="dark"] .hero,html[data-theme="dark"] #pill-tabs,html[data-theme="dark"] .card,
+html[data-theme="dark"] #picker-sheet,html[data-theme="dark"] .busy-card,html[data-theme="dark"] #send-confirm-sheet{background:#111a2e;border-color:#24365e;color:#e6eefc}
+html[data-theme="dark"] .hero h1,html[data-theme="dark"] .field-label{color:#f1f5ff}
+html[data-theme="dark"] .picker-btn,html[data-theme="dark"] .field-row input,html[data-theme="dark"] .row input,
+html[data-theme="dark"] select,html[data-theme="dark"] textarea{background:#0d1628!important;border-color:#2a3d66!important;color:#e6eefc!important}
+html[data-theme="dark"] .capture-photo{background:#241a45!important;border-color:#4c1d95!important;color:#fff!important}
+html[data-theme="dark"] .capture-video{background:#3a1620!important;border-color:#881337!important;color:#fff!important}
+html[data-theme="dark"] .audio-mode-card,html[data-theme="dark"] .video-quality-card{background:#111a2e;border-color:#24365e}
+html[data-theme="dark"] #staging{background:#2a2110;border-color:#854d0e}
+#camera{background:#000}

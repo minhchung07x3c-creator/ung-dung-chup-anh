@@ -4245,6 +4245,65 @@ let camStreamKey = '', camKeepTimer = null;
 let camSessionIds = [], camFlashOn = false, camMode = 'photo';
 const camSaveState = new Map(); // id -> 'saved'|'error': ✓ chỉ khi lưu bền xong
 let camExposureTimer = null, camSuppressFocusUntil = 0;
+const CAM_ZOOM_LEVELS = [0.5, 1, 2, 5];
+let camZoom = 1, camZoomMode = 1, camNativeZoom = null;
+let camZoomFocus = { x: 0.5, y: 0.5 };
+let camZoomApplying = false, camZoomPending = false;
+function clampCamZoom(v, min, max) { return Math.min(max, Math.max(min, v)); }
+/* modeForZoom:start */
+function modeForZoom(z, prev) {
+  if (z >= 3.45) return 5;
+  if (prev === 5 && z >= 2.9) return 5;
+  if (z >= 1.52) return 2;
+  if (prev >= 2 && z >= 1.34) return 2;
+  if (z >= 0.78) return 1;
+  if (prev >= 1 && z >= 0.66) return 1;
+  return 0.5;
+}
+/* modeForZoom:end */
+function camNativeAppliedZoom() {
+  return camNativeZoom ? clampCamZoom(camZoom, camNativeZoom.min, camNativeZoom.max) : 1;
+}
+function camDigitalZoom() { return camZoom / camNativeAppliedZoom(); }
+function paintCamZoom() {
+  const preview = $('cam-preview');
+  if (preview) {
+    preview.style.transformOrigin = (camZoomFocus.x * 100) + '% ' + (camZoomFocus.y * 100) + '%';
+    preview.style.transform = 'scale(' + camDigitalZoom() + ')';
+  }
+  document.querySelectorAll('#cam-zoom button[data-zoom]').forEach(btn => {
+    const active = Number(btn.dataset.zoom) === camZoomMode;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+  });
+}
+async function applyCamZoom() {
+  paintCamZoom();
+  if (!camTrack || !camNativeZoom) return;
+  if (camZoomApplying) { camZoomPending = true; return; }
+  camZoomApplying = true;
+  const track = camTrack;
+  try {
+    do {
+      camZoomPending = false;
+      let value = camNativeAppliedZoom();
+      if (camNativeZoom.step) value = Math.round(value / camNativeZoom.step) * camNativeZoom.step;
+      value = clampCamZoom(value, camNativeZoom.min, camNativeZoom.max);
+      await track.applyConstraints({ advanced: [{ zoom: value }] });
+    } while (camZoomPending && track === camTrack && camNativeZoom);
+  } catch (_) {
+    // Safari/máy không nhận zoom thật: giữ nguyên vuốt bằng phóng số.
+    if (track === camTrack) { camNativeZoom = null; paintCamZoom(); }
+  } finally { camZoomApplying = false; }
+}
+function setCamZoom(next, focus) {
+  camZoom = clampCamZoom(Number(next) || 1, 0.5, 5);
+  camZoomMode = modeForZoom(camZoom, camZoomMode);
+  if (focus) camZoomFocus = {
+    x: clampCamZoom(focus.x, 0, 1), y: clampCamZoom(focus.y, 0, 1)
+  };
+  applyCamZoom();
+}
 function camSessionItems() {
   return camSessionIds.map(id => state.staged.find(it => it.id === id)).filter(Boolean);
 }
@@ -4319,7 +4378,7 @@ function stopCameraStream() {
   const flash = $('cam-flash');
   if (flash) { flash.hidden = true; flash.classList.remove('active'); }
   const v = $('cam-preview');
-  if (v) v.srcObject = null;
+  if (v) { v.srcObject = null; v.style.transform = ''; }
   document.body.classList.remove('camera-open');
   setCameraChrome(false);
   updateFxMode();
@@ -4379,19 +4438,23 @@ function showCamError(msg) {
   $('cam-shutter').disabled = true;
   setCamSaved('');
 }
-function renderCamControls() {
+function renderCamControls(syncNativeZoom) {
   try {
     const caps = camTrack && camTrack.getCapabilities ? camTrack.getCapabilities() : {};
     const support = cameraControlSupport(caps);
     const zoomBox = $('cam-zoom');
     const settings = camTrack && camTrack.getSettings ? camTrack.getSettings() : {};
-    const currentZoom = typeof settings.zoom === 'number' ? settings.zoom : 1;
-    const activeZoom = support.zoomLevels.reduce((best, v) =>
-      Math.abs(v - currentZoom) < Math.abs(best - currentZoom) ? v : best,
-      support.zoomLevels[0] || 1);
-    zoomBox.innerHTML = support.zoomLevels.map(v =>
-      `<button type="button" data-zoom="${v}" class="${v === activeZoom ? 'active' : ''}" aria-pressed="${v === activeZoom}">${v === 1 ? '1×' : v === 0.5 ? '.5' : v}</button>`).join('');
-    zoomBox.hidden = !support.zoomLevels.length;
+    const z = caps && caps.zoom;
+    camNativeZoom = z && typeof z.min === 'number' && typeof z.max === 'number' && z.max > z.min
+      ? { min: z.min, max: z.max, step: z.step || 0 } : null;
+    if (syncNativeZoom && camNativeZoom && typeof settings.zoom === 'number') {
+      camZoom = clampCamZoom(settings.zoom, 0.5, 5);
+      camZoomMode = modeForZoom(camZoom, camZoomMode);
+    }
+    zoomBox.innerHTML = CAM_ZOOM_LEVELS.map(v =>
+      `<button type="button" data-zoom="${v}" class="${v === camZoomMode ? 'active' : ''}" aria-pressed="${v === camZoomMode}">${v === 1 ? '1×' : v === 0.5 ? '.5' : v}</button>`).join('');
+    zoomBox.hidden = false;
+    applyCamZoom();
     $('cam-flash').hidden = !support.torch;
     const expBox = $('cam-exposure');
     const expRange = $('cam-exposure-range');
@@ -4430,6 +4493,7 @@ function fitCamPreview() {
   v.style.left = Math.floor((bw - w) / 2) + 'px';
   v.style.top = Math.floor((bh - h) / 2) + 'px';
   v.style.right = 'auto'; v.style.bottom = 'auto';
+  paintCamZoom();
 }
 async function startCamStream(mode) {
   document.body.classList.add('camera-open');
@@ -4441,7 +4505,7 @@ async function startCamStream(mode) {
     lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
     $('cam-preview').srcObject = camStream;
     fitCamPreview();
-    renderCamControls();
+    renderCamControls(true);
     updateCamHeader();
     updateFxMode();
     return;
@@ -4587,9 +4651,14 @@ async function capturePhoto() {
   $('cam-shutter').disabled = true;
   try {
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const digitalZoom = Math.max(1, camDigitalZoom());
+    const cropW = Math.max(1, Math.round(video.videoWidth / digitalZoom));
+    const cropH = Math.max(1, Math.round(video.videoHeight / digitalZoom));
+    const cropX = Math.round(clampCamZoom(camZoomFocus.x * video.videoWidth - cropW / 2, 0, video.videoWidth - cropW));
+    const cropY = Math.round(clampCamZoom(camZoomFocus.y * video.videoHeight - cropH / 2, 0, video.videoHeight - cropH));
+    canvas.width = cropW;
+    canvas.height = cropH;
+    canvas.getContext('2d').drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) throw new Error('không tạo được ảnh từ camera');
     const now = new Date();
@@ -4921,16 +4990,10 @@ function bindCamera() {
     const it = state.staged.find(x => x.id === thumb.dataset.id);
     if (it) openLightbox(it);
   });
-  $('cam-zoom').addEventListener('click', async (e) => {
+  $('cam-zoom').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-zoom]');
-    if (!btn || !camTrack) return;
-    try {
-      await camTrack.applyConstraints({ advanced: [{ zoom: Number(btn.dataset.zoom) }] });
-      $('cam-zoom').querySelectorAll('button').forEach(b => {
-        b.classList.toggle('active', b === btn);
-        b.setAttribute('aria-pressed', b === btn ? 'true' : 'false');
-      });
-    } catch (_) { toast('Máy này không đổi zoom trong app được.'); }
+    if (!btn) return;
+    setCamZoom(Number(btn.dataset.zoom), { x: 0.5, y: 0.5 });
   });
   $('cam-flash').addEventListener('click', async () => {
     if (!camTrack) return;
@@ -4963,6 +5026,11 @@ function bindCamera() {
   window.addEventListener('orientationchange', () => setTimeout(fitCamPreview, 120));
   let camTouchStart = null;
   preview.addEventListener('touchstart', (e) => {
+    if (e.touches && e.touches.length > 1) {
+      camTouchStart = null;
+      camSuppressFocusUntil = Date.now() + 600;
+      return;
+    }
     const t = e.changedTouches && e.changedTouches[0];
     camTouchStart = t ? { x: t.clientX, y: t.clientY } : null;
   }, { passive: true });
@@ -4977,6 +5045,41 @@ function bindCamera() {
     camSuppressFocusUntil = Date.now() + 450;
     switchCamMode(dx > 0 ? 'video' : 'photo');
   }, { passive: true });
+  const camPointers = new Map();
+  let camPinchStart = null;
+  const camPointerDistance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  preview.addEventListener('pointerdown', (e) => {
+    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try { preview.setPointerCapture(e.pointerId); } catch (_) {}
+    if (camPointers.size === 2) {
+      const pts = [...camPointers.values()];
+      camPinchStart = { distance: Math.max(1, camPointerDistance(pts[0], pts[1])), zoom: camZoom };
+      camTouchStart = null;
+      camSuppressFocusUntil = Date.now() + 600;
+    }
+  });
+  preview.addEventListener('pointermove', (e) => {
+    if (!camPointers.has(e.pointerId)) return;
+    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (camPointers.size !== 2 || !camPinchStart) return;
+    e.preventDefault();
+    const pts = [...camPointers.values()];
+    const midX = (pts[0].x + pts[1].x) / 2;
+    const midY = (pts[0].y + pts[1].y) / 2;
+    const rect = preview.getBoundingClientRect();
+    setCamZoom(camPinchStart.zoom * camPointerDistance(pts[0], pts[1]) / camPinchStart.distance, {
+      x: rect.width ? (midX - rect.left) / rect.width : 0.5,
+      y: rect.height ? (midY - rect.top) / rect.height : 0.5
+    });
+    camSuppressFocusUntil = Date.now() + 600;
+  }, { passive: false });
+  const endCamPointer = (e) => {
+    camPointers.delete(e.pointerId);
+    if (camPointers.size < 2) camPinchStart = null;
+    if (!camPointers.size) camSuppressFocusUntil = Date.now() + 450;
+  };
+  preview.addEventListener('pointerup', endCamPointer);
+  preview.addEventListener('pointercancel', endCamPointer);
   preview.addEventListener('click', async (e) => {
     if (Date.now() < camSuppressFocusUntil) return;
     // Chạm lấy nét/kéo sáng tối chỉ khi API máy hỗ trợ thật; không hứa giả.

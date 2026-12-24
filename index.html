@@ -28,13 +28,13 @@ if(m)m.content='#241a16';}catch(e){document.documentElement.dataset.theme='light
 <meta name="apple-mobile-web-app-title" content="Hiện trường PRO">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@300;400;500;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=56">
-<link rel="stylesheet" href="diary.css?v=56">
+<link rel="stylesheet" href="style.css?v=55">
+<link rel="stylesheet" href="diary.css?v=55">
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script>
 /* v42: phiên đã mở khóa thì không khóa lại khi reload; ảnh nền riêng áp ngay tránh nháy. */
 (function(){try{
-document.documentElement.classList.add('bf-unlocked');try{sessionStorage.setItem('bf-unlocked','1')}catch(e){}
+if(sessionStorage.getItem('bf-unlocked')==='1')document.documentElement.classList.add('bf-unlocked');
 var bg=localStorage.getItem('bf-bg-custom');
 /* v55: nền cũ crop zoom + mờ sẵn làm khung đăng nhập khác mẫu; lần đầu lên v55
    cất nền cũ sang khóa dự phòng và dùng nền sạch bg-v55.jpg. Anh đổi nền mới
@@ -127,12 +127,12 @@ document.documentElement.style.setProperty('--bf-bg-v55','url("'+bg+'")');}
     </div>
     <div class="capture-row">
       <!-- Nút A iPhone tối giản (anh đã chốt): thẻ kính + vòng chụp iPhone -->
-      <button class="btn capture-action capture-photo" id="capture-btn" type="button" data-capture-mode="continuous" aria-label="Chụp ảnh bằng Camera iPhone liên tục">
+      <button class="btn capture-action capture-photo" id="capture-btn" type="button" data-capture-mode="continuous" aria-label="Chụp ảnh liên tục trong app">
         <span class="home-shutter" aria-hidden="true"><span class="home-shutter-core"></span></span>
         <span class="capture-action-title">Chụp ảnh</span>
         <span class="capture-action-sub">Chụp liên tục</span>
       </button>
-      <button class="btn capture-action capture-video" id="record-btn" type="button" aria-label="Quay video bằng Camera iPhone liên tục">
+      <button class="btn capture-action capture-video" id="record-btn" type="button" aria-label="Quay video 1080p">
         <span class="home-shutter" aria-hidden="true"><span class="home-shutter-core"></span></span>
         <span class="capture-action-title">Quay video</span>
         <span class="capture-action-sub">1080p · hiện dung lượng</span>
@@ -159,7 +159,6 @@ document.documentElement.style.setProperty('--bf-bg-v55','url("'+bg+'")');}
       <label class="btn gallery" for="gallery-input"><span class="line-icon icon-gallery" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="13" height="13" rx="2.5"/><path d="M4 16V6.5A2.5 2.5 0 0 1 6.5 4H16"/><circle cx="11.5" cy="11.5" r="1.5"/><path d="m8 18 3.5-3.5 2.5 2.5 2-2 3 3"/></svg></span><span>Chọn ảnh / video</span></label>
     </div>
     <input id="camera-input" type="file" accept="image/*,.heic,.heif" capture="environment" hidden>
-    <input id="video-input" type="file" accept="video/*,.mov,.mp4" capture="environment" hidden>
     <input id="gallery-input" type="file" accept="image/*,video/*,.heic,.heif,.mov,.mp4" multiple hidden>
     <p id="draft-cloud" class="draft-cloud"><span class="line-icon icon-check draft-check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m8.3 12.4 2.5 2.5 5-5.4"/></svg></span><span id="draft-cloud-text">Nháp tự lưu trên máy, đóng app mở lại vẫn còn</span></p>
     <div id="staging" hidden>
@@ -530,7 +529,7 @@ document.documentElement.style.setProperty('--bf-bg-v55','url("'+bg+'")');}
   });
 })();
 </script>
-<script src="app.js?v=56"></script>
-<script src="diary.js?v=56"></script>
+<script src="app.js?v=55"></script>
+<script src="diary.js?v=55"></script>
 </body>
 </html>

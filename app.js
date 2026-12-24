@@ -5903,6 +5903,72 @@ function bindThemeToggle() {
     else if (mq.addListener) mq.addListener(onChange);
   } catch (_) {}
 }
+
+/* v76: giao diện trong suốt cũ thành tùy chọn trong Cài đặt.
+   Chỉ đổi dataset.ui + biến độ đặc; banner/thẻ dùng nền rgba trong suốt,
+   tuyệt đối không backdrop-filter/filter nên chữ banner vẫn nét. */
+function currentUiStyle() {
+  return document.documentElement.dataset.ui === 'glass' ? 'glass' : 'solid';
+}
+function currentGlassAlpha() {
+  let v = 68;
+  try { v = parseInt(localStorage.getItem('bfph-glass-alpha') || '68', 10); } catch (_) {}
+  if (!(v >= 45 && v <= 90)) v = 68;
+  return v;
+}
+function applyUiStyle(style, alpha, save) {
+  const ui = style === 'glass' ? 'glass' : 'solid';
+  let a = parseInt(alpha, 10);
+  if (!(a >= 45 && a <= 90)) a = 68;
+  document.documentElement.dataset.ui = ui;
+  document.documentElement.style.setProperty('--bf-glass-alpha', (a / 100).toFixed(2));
+  document.querySelectorAll('[data-ui-style]').forEach((b) => {
+    b.setAttribute('aria-pressed', b.dataset.uiStyle === ui ? 'true' : 'false');
+  });
+  const range = $('ui-glass-alpha');
+  if (range) range.value = String(a);
+  const val = $('ui-glass-alpha-value');
+  if (val) val.textContent = a + '%';
+  if (save) {
+    try {
+      localStorage.setItem('bfph-ui-style', ui);
+      localStorage.setItem('bfph-glass-alpha', String(a));
+    } catch (_) {}
+  }
+}
+function bindUiSettings() {
+  applyUiStyle(currentUiStyle(), currentGlassAlpha(), false);
+  const wrap = $('ui-settings-wrap');
+  const openBtn = $('ui-settings-btn');
+  if (!wrap || !openBtn) return;
+  const close = () => { wrap.hidden = true; };
+  openBtn.addEventListener('click', () => {
+    applyUiStyle(currentUiStyle(), currentGlassAlpha(), false);
+    wrap.hidden = false;
+  });
+  $('ui-settings-close').addEventListener('click', close);
+  $('ui-settings-backdrop').addEventListener('click', close);
+  document.querySelectorAll('[data-ui-style]').forEach((b) => {
+    b.addEventListener('click', () => applyUiStyle(b.dataset.uiStyle, currentGlassAlpha(), true));
+  });
+  $('ui-glass-alpha').addEventListener('input', (e) => {
+    applyUiStyle('glass', e.target.value, true);
+  });
+  $('ui-change-bg').addEventListener('click', () => {
+    applyUiStyle('glass', currentGlassAlpha(), true);
+    const f = $('bf-bg-file');
+    if (f) f.click();
+  });
+  $('ui-reset-bg').addEventListener('click', () => {
+    try { localStorage.removeItem('bf-bg-custom'); } catch (_) {}
+    document.documentElement.style.removeProperty('--bf-bg');
+    document.documentElement.style.removeProperty('--bf-bg-v55');
+    applyUiStyle('glass', currentGlassAlpha(), true);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !wrap.hidden) close();
+  });
+}
 function renderNet() {
   $('net-status').textContent = navigator.onLine ? '' : 'Mất mạng — cứ chụp, ảnh xếp hàng trong máy.';
   $('net-status').hidden = navigator.onLine;
@@ -5917,6 +5983,7 @@ async function init() {
   bind();
   bindFrameLockAndPerf();
   bindThemeToggle();
+  bindUiSettings();
   setTab('capture');
   updateFxMode();
   renderAuth(); renderProjects(); renderNet(); renderQueue(); renderStaged();

@@ -5252,8 +5252,8 @@ function bind() {
     $('category-form').hidden = true;
     renderQueue(); processQueue();
   });
-  $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),50); });
-  $('video-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('video-input').click(),50); });
+  $('camera-input').addEventListener('change', (e) => { const files=[...e.target.files]; e.target.value=''; if(files.length) $('camera-input').click(); addPhotos(files); });
+  $('video-input').addEventListener('change', (e) => { const files=[...e.target.files]; e.target.value=''; if(files.length) $('video-input').click(); addPhotos(files); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
   $('record-btn').addEventListener('click', () => $('video-input').click());
   $('retry-btn').addEventListener('click', () => processQueue(true));

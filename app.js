@@ -4893,7 +4893,7 @@ function bindCamera() {
   bindAudioMode();
   bindVideoQuality();
   bindSendConfirm();
-  $('capture-btn').addEventListener('click', () => openCamera('photo'));
+  $('capture-btn').addEventListener('click', () => $('camera-input').click());
   $('cam-shutter').addEventListener('click', () => {
     if (camMode === 'video') toggleRecording().catch(err => toast('Quay video lỗi: ' + ((err && err.message) || err), 9000));
     else capturePhoto();
@@ -5252,13 +5252,14 @@ function bind() {
     $('category-form').hidden = true;
     renderQueue(); processQueue();
   });
-  $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),350); });
+  $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),50); });
+  $('video-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('video-input').click(),50); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
-  $('record-btn').addEventListener('click', openRecorder);
+  $('record-btn').addEventListener('click', () => $('video-input').click());
   $('retry-btn').addEventListener('click', () => processQueue(true));
   $('toggle-history').addEventListener('click', () => { const l=$('sent-list'); l.hidden=!l.hidden; $('toggle-history').textContent=l.hidden?'Chi tiết lịch sử gửi ▸':'Chi tiết lịch sử gửi ▾'; });
   $('sent-list').addEventListener('click', (e) => {
-    if (e.target.closest('[data-empty-capture]')) { setTab('capture'); openCamera('photo'); return; }
+    if (e.target.closest('[data-empty-capture]')) { setTab('capture'); $('camera-input').click(); return; }
     if (e.target.closest('[data-history-retry]')) {
       state.historyError = '';
       ensureHistoryDrive(true);

@@ -539,12 +539,10 @@ let videoQuality = readVideoQuality();
 let lastVideoSettings = null;
 function videoConstraintsForQuality(q) {
   const v = VIDEO_QUALITIES[normalizeVideoQuality(q)];
-  // v61: chỉ ideal, bỏ max — ép max khiến iOS đàm phán lâu hơn mà
-  // chất lượng thật vẫn do máy cấp và app báo đúng mức thật.
-  return { facingMode: { ideal: 'environment' },
-    width: { ideal: v.width },
-    height: { ideal: v.height },
-    frameRate: { ideal: v.frameRate, max: 30 } };
+  return { facingMode: 'environment',
+    width: { ideal: v.width, max: v.width },
+    height: { ideal: v.height, max: v.height },
+    frameRate: { ideal: v.frameRate, max: 60 } };
 }
 function actualVideoQualityLabel(settings) {
   const w = Number(settings && settings.width) || 0;
@@ -4240,13 +4238,9 @@ async function toggleRecording() {
 // kính/viên thuốc màu mè. Bấm Chụp ảnh mở Ảnh, Quay video mở Video; chụp
 // liên tục, mỗi tấm lưu nháp bền ngay. Đóng/Xong không mất ảnh đã chụp.
 // Lỗi quyền/không có camera: báo rõ + đường dự phòng Camera iPhone gốc /
-// thư viện. v60: nút chính chụp/quay ngay trong app nên không có màn
-// Làm lại/Sử dụng ảnh của iOS. Cách mở lấy đúng trang thử anh đã kiểm:
-// thang ràng buộc camera, gán stream rồi play() + chờ metadata mới bật
-// nút chụp; ImageCapture.takePhoto() có thời gian chờ 6 giây, lỗi/treo
-// thì lấy khung video. HDR/chế độ đêm gốc vẫn ở nút HDR góc trên phải.
+// thư viện. HDR/chế độ đêm không có trong getUserMedia nên giữ nút HDR
+// kín đáo ở góc trên phải.
 let camStream = null, camTrack = null, camBusy = false, camOpening = false;
-let camImageCapture = null, camPhotoCaps = null, camPhotoTrack = null;
 let camStreamKey = '', camKeepTimer = null;
 let camSessionIds = [], camFlashOn = false, camMode = 'photo';
 const camSaveState = new Map(); // id -> 'saved'|'error': ✓ chỉ khi lưu bền xong
@@ -4308,125 +4302,6 @@ function camKeyFor(mode) {
 function camStreamAlive() {
   return Boolean(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'));
 }
-function camWithTimeout(promise, ms, label) {
-  let timer = null;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => {
-      const err = new Error(label + ' quá ' + Math.round(ms / 1000) + ' giây');
-      err.name = 'TimeoutError';
-      reject(err);
-    }, ms);
-  });
-  return Promise.race([promise, timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
-async function waitCamPreviewReady(video, stream) {
-  if (!video) throw new Error('không tìm thấy khung camera');
-  video.muted = true;
-  video.playsInline = true;
-  video.autoplay = true;
-  if (video.setAttribute) {
-    video.setAttribute('muted', '');
-    video.setAttribute('playsinline', '');
-    video.setAttribute('autoplay', '');
-  }
-  if (video.srcObject !== stream) video.srcObject = stream;
-  const metadataReady = video.videoWidth && video.videoHeight
-    ? Promise.resolve()
-    : new Promise(resolve => {
-        const done = () => {
-          if (!video.videoWidth || !video.videoHeight) return;
-          cleanup();
-          resolve();
-        };
-        const cleanup = () => {
-          if (!video.removeEventListener) return;
-          video.removeEventListener('loadedmetadata', done);
-          video.removeEventListener('loadeddata', done);
-          video.removeEventListener('canplay', done);
-        };
-        if (video.addEventListener) {
-          video.addEventListener('loadedmetadata', done);
-          video.addEventListener('loadeddata', done);
-          video.addEventListener('canplay', done);
-        }
-        done();
-      });
-  let playError = null;
-  const playPromise = Promise.resolve()
-    .then(() => (video.play ? video.play() : undefined))
-    .catch(err => { playError = err; });
-  await camWithTimeout(metadataReady, 6000, 'camera chưa có hình');
-  // v61: play() chạy song song; iOS hay giữ promise play dù hình đã lên,
-  // chờ thêm tối đa 120ms thôi (v60 chờ 1000ms = chậm thêm ~1 giây).
-  await Promise.race([
-    playPromise,
-    new Promise(resolve => setTimeout(resolve, 120))
-  ]);
-  if (!video.videoWidth || !video.videoHeight) {
-    throw new Error('camera chưa có hình');
-  }
-  if (playError && video.paused) throw playError;
-  return { width: video.videoWidth, height: video.videoHeight };
-}
-async function requestPhotoCamStream(getUserMedia) {
-  // v61: v60 xin preview 4032x3024 (12MP) nên iOS khởi động pipeline
-  // video rất nặng, mở chậm. Preview chỉ cần nét hơn màn hình:
-  // 2560x1920 mở nhanh hơn hẳn; ảnh chụp vẫn lấy độ phân giải tĩnh
-  // tối đa qua ImageCapture.takePhoto() theo getPhotoCapabilities().
-  const tries = [
-    { video: { facingMode: { ideal: 'environment' },
-      width: { ideal: 2560 }, height: { ideal: 1920 },
-      frameRate: { ideal: 30, max: 30 } }, audio: false },
-    { video: { facingMode: { ideal: 'environment' } }, audio: false },
-    { video: true, audio: false }
-  ];
-  let lastErr = null;
-  for (const constraints of tries) {
-    try {
-      return await getUserMedia(constraints);
-    } catch (err) {
-      lastErr = err;
-      // Quyền bị từ chối thì dừng ngay, không xin lại ba lần.
-      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) throw err;
-    }
-  }
-  throw lastErr || new Error('không mở được camera chụp ảnh');
-}
-async function takeCamPhotoBlob(track) {
-  const ImageCaptureCtor = typeof ImageCapture !== 'undefined'
-    ? ImageCapture
-    : (typeof window !== 'undefined' ? window.ImageCapture : undefined);
-  if (!track || typeof ImageCaptureCtor !== 'function') return null;
-  // v61: dùng lại một ImageCapture cho cả phiên + xin ảnh tĩnh tối đa
-  // theo khả năng máy (giữ chất lượng dù preview nhẹ hơn), quá 6 giây
-  // coi như lỗi để rơi về khung video.
-  if (camPhotoTrack !== track || !camImageCapture) {
-    camImageCapture = new ImageCaptureCtor(track);
-    camPhotoTrack = track;
-    camPhotoCaps = null;
-    try {
-      camPhotoCaps = camImageCapture.getPhotoCapabilities
-        ? await camWithTimeout(camImageCapture.getPhotoCapabilities(), 1500, 'đọc khả năng ảnh')
-        : null;
-    } catch (_) { camPhotoCaps = null; }
-  }
-  const settings = {};
-  const caps = camPhotoCaps || {};
-  if (caps.imageWidth && caps.imageWidth.max) settings.imageWidth = caps.imageWidth.max;
-  if (caps.imageHeight && caps.imageHeight.max) settings.imageHeight = caps.imageHeight.max;
-  let blob = null;
-  try {
-    blob = await camWithTimeout(
-      camImageCapture.takePhoto(Object.keys(settings).length ? settings : undefined),
-      6000, 'chụp ảnh tĩnh');
-  } catch (err) {
-    if (!Object.keys(settings).length) throw err;
-    blob = await camWithTimeout(camImageCapture.takePhoto(), 6000, 'chụp ảnh tĩnh');
-  }
-  return blob && blob.size ? blob : null;
-}
 function setCameraChrome(on) {
   // v28: mở camera thì nền gốc + theme-color đen hẳn để vùng đồng hồ
   // liền với cảnh quay, hết dải xám mờ; đóng camera trả lại màu app.
@@ -4438,7 +4313,6 @@ function stopCameraStream() {
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); }
   camStream = null; camTrack = null; camStreamKey = ''; camFlashOn = false;
-  camImageCapture = null; camPhotoCaps = null; camPhotoTrack = null;
   lastVideoSettings = null;
   if (camExposureTimer) { clearTimeout(camExposureTimer); camExposureTimer = null; }
   const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
@@ -4455,8 +4329,8 @@ function keepCameraSessionBriefly() {
   // Đèn camera iPhone vẫn báo trung thực; hết giờ/ẩn app/đóng hẳn là tắt.
   if (!camStreamAlive()) { stopCameraStream(); return; }
   if (camKeepTimer) clearTimeout(camKeepTimer);
-  // v61: giữ nguyên srcObject khi đóng để mở lại có hình ngay,
-  // không chờ metadata lại từ đầu.
+  const v = $('cam-preview');
+  if (v) v.srcObject = null;
   document.body.classList.remove('camera-open');
   // Trả vùng đồng hồ về màu app ngay khi đóng giao diện camera; phiên
   // stream vẫn giữ ngầm 90 giây để mở lại không xin quyền.
@@ -4565,69 +4439,48 @@ async function startCamStream(mode) {
   if (camStreamAlive() && camStreamKey === wantedKey) {
     camTrack = camStream.getVideoTracks()[0] || null;
     lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
-    try {
-      await waitCamPreviewReady($('cam-preview'), camStream);
-      fitCamPreview();
-      renderCamControls();
-      updateCamHeader();
-      updateFxMode();
-      return;
-    } catch (_) {
-      // Phiên giữ 90 giây còn track sống nhưng hình không lên lại được:
-      // tắt phiên cũ và xin camera mới theo thang trang thử bên dưới.
-      stopCameraStream();
-      document.body.classList.add('camera-open');
-      setCameraChrome(true);
-    }
-  } else {
-    stopCameraStream();
-    document.body.classList.add('camera-open');
-    setCameraChrome(true);
+    $('cam-preview').srcObject = camStream;
+    fitCamPreview();
+    renderCamControls();
+    updateCamHeader();
+    updateFxMode();
+    return;
   }
-  try {
-    if (mode === 'video') {
-      let lastErr = null;
-      for (const q of qualityFallbackOrder(videoQuality)) {
-        try {
-          const got = await requestCamStream(
-            c => navigator.mediaDevices.getUserMedia(c),
-            videoConstraintsForQuality(q), audioMode);
-          camStream = got.stream;
-          lastAudioSettings = got.settings;
-          if (got.fellBack) {
-            toast('iPhone không nhận chế độ âm thanh đã chọn, app dùng micro mặc định để vẫn quay được.', 8000);
-          }
-          lastErr = null;
-          break;
-        } catch (err) {
-          lastErr = err;
-          if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) throw err;
-          // Mức cao không được cấp thì hạ dần, không ghi giả chất lượng.
-        }
-      }
-      if (!camStream) {
-        // Nấc cuối như trang thử: chỉ xin camera sau, không ép kích thước.
+  stopCameraStream();
+  document.body.classList.add('camera-open');
+  setCameraChrome(true);
+  if (mode === 'video') {
+    let lastErr = null;
+    for (const q of qualityFallbackOrder(videoQuality)) {
+      try {
         const got = await requestCamStream(
           c => navigator.mediaDevices.getUserMedia(c),
-          { facingMode: { ideal: 'environment' } }, audioMode);
+          videoConstraintsForQuality(q), audioMode);
         camStream = got.stream;
         lastAudioSettings = got.settings;
         if (got.fellBack) {
           toast('iPhone không nhận chế độ âm thanh đã chọn, app dùng micro mặc định để vẫn quay được.', 8000);
         }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) throw err;
+        // Mức cao không được cấp thì hạ dần, không ghi giả chất lượng.
       }
-      if (!camStream) throw lastErr || new Error('không mở được camera quay video');
-    } else {
-      camStream = await requestPhotoCamStream(
-        c => navigator.mediaDevices.getUserMedia(c));
-      lastAudioSettings = null;
     }
-    camStreamKey = wantedKey;
-    camTrack = camStream.getVideoTracks()[0] || null;
-    if (!camTrack) throw new Error('camera không cấp hình');
+    if (!camStream) throw lastErr || new Error('không mở được camera quay video');
+  } else {
+    const videoConstraints = { facingMode: { ideal: 'environment' },
+      width: { ideal: 4032 }, height: { ideal: 3024 } };
+    camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+    lastAudioSettings = null;
+  }
+  camStreamKey = wantedKey;
+  camTrack = camStream.getVideoTracks()[0] || null;
+  if (camTrack) {
     lastVideoSettings = camTrack.getSettings ? camTrack.getSettings() : null;
     camTrack.onended = () => { if (camStreamKey === wantedKey) stopCameraStream(); };
-    await waitCamPreviewReady($('cam-preview'), camStream);
     if (mode === 'video') {
       const actual = actualVideoQualityLabel(lastVideoSettings);
       const wanted = VIDEO_QUALITIES[videoQuality].label;
@@ -4635,18 +4488,8 @@ async function startCamStream(mode) {
         toast(`iPhone cấp ${actual} thay vì ${wanted} đã chọn. App quay đúng mức thật ${actual}.`, 9000);
       }
     }
-  } catch (err) {
-    // Mở dở mà lỗi thì tắt track ngay, không để đèn camera sáng ngầm;
-    // giữ màn camera + chrome để hiện lỗi và đường dự phòng như cũ.
-    if (camStream) {
-      camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
-    }
-    camStream = null; camTrack = null; camStreamKey = '';
-    camImageCapture = null; camPhotoCaps = null; camPhotoTrack = null;
-    const preview = $('cam-preview');
-    if (preview) preview.srcObject = null;
-    throw err;
   }
+  $('cam-preview').srcObject = camStream;
   fitCamPreview();
   renderCamControls();
   updateCamHeader();
@@ -4684,7 +4527,6 @@ async function switchCamMode(mode) {
   // Anh đã đóng/mở lại camera trong lúc lưu nền: không tự mở stream nữa.
   if (token !== camSessionToken || $('camera').hidden || camMode !== next) return;
   setCamSaved('Đang mở camera…');
-  $('cam-shutter').disabled = true;
   try {
     await startCamStream(next);
     if (token !== camSessionToken || $('camera').hidden) return;
@@ -4697,51 +4539,15 @@ async function switchCamMode(mode) {
       ' (' + ((err && err.message) || err) + '). Anh dùng Camera iPhone gốc hoặc chọn từ thư viện nhé.');
   }
 }
-let camPrewarmPromise = null, camOpenStartedAt = 0;
-function prewarmCamera(mode) {
-  // v61: chạm tay xuống nút là xin camera ngay (trước cú click hoàn
-  // chỉnh), mở màn hình thì hình đã sẵn. Chỉ giữ 20 giây nếu anh
-  // chạm rồi không mở, tránh sáng đèn camera/micro lâu.
-  try {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return;
-    if (!$('camera').hidden || camOpening) return;
-    const key = camKeyFor(mode);
-    if (camStreamAlive() && camStreamKey === key) return;
-    if (camPrewarmPromise) return;
-    camPrewarmPromise = (async () => {
-      try {
-        if (mode === 'video') {
-          const got = await requestCamStream(
-            c => navigator.mediaDevices.getUserMedia(c),
-            videoConstraintsForQuality(videoQuality), audioMode);
-          camStream = got.stream; lastAudioSettings = got.settings;
-        } else {
-          camStream = await requestPhotoCamStream(
-            c => navigator.mediaDevices.getUserMedia(c));
-          lastAudioSettings = null;
-        }
-        camStreamKey = key;
-        camTrack = camStream.getVideoTracks()[0] || null;
-        lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : null;
-        const v = $('cam-preview');
-        if (v) { v.muted = true; v.playsInline = true; v.srcObject = camStream; const pr = v.play && v.play(); if (pr && pr.catch) pr.catch(() => {}); }
-        if (camKeepTimer) clearTimeout(camKeepTimer);
-        camKeepTimer = setTimeout(() => { camKeepTimer = null; if ($('camera').hidden) stopCameraStream(); }, 20000);
-      } catch (_) { /* lỗi thật sẽ báo khi anh bấm mở */ }
-      finally { camPrewarmPromise = null; }
-    })();
-  } catch (_) {}
-}
 async function openCamera(mode) {
   if (camOpening || !$('camera').hidden) return;
-  camOpenStartedAt = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   camSessionToken += 1;
   camSessionIds = [];
   closeRecorderUI();
   $('camera').hidden = false;
   setCamModeUI(mode || 'photo');
   $('cam-error').hidden = true;
-  $('cam-shutter').disabled = true;
+  $('cam-shutter').disabled = false;
   $('cam-flash').hidden = true;
   $('cam-zoom').hidden = true;
   $('cam-zoom').innerHTML = '';
@@ -4757,7 +4563,6 @@ async function openCamera(mode) {
   }
   camOpening = true;
   try {
-    if (camPrewarmPromise) await camPrewarmPromise;
     await startCamStream(camMode);
   } catch (err) {
     camOpening = false;
@@ -4768,41 +4573,24 @@ async function openCamera(mode) {
     return;
   }
   camOpening = false;
-  $('cam-shutter').disabled = false;
-  // Hiện thời gian mở thật 1,4 giây để anh/em đo trên máy thật.
-  const openMs = Math.round(((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - camOpenStartedAt);
-  if (typeof window !== 'undefined') window.__bfCamOpenMs = openMs;
-  setCamSaved('Camera sẵn sàng · ' + openMs + 'ms', 1400);
+  // Không hiện độ phân giải/hướng dẫn ở dải trên: cảnh nét, trạng thái gọn.
+  setCamSaved('');
 }
 async function capturePhoto() {
   if (camBusy || !camStream) return;
   const video = $('cam-preview');
+  if (!video.videoWidth || !video.videoHeight) {
+    toast('Camera chưa sẵn sàng.');
+    return;
+  }
   camBusy = true;
   $('cam-shutter').disabled = true;
   try {
-    if (!video.videoWidth || !video.videoHeight) {
-      await waitCamPreviewReady(video, camStream);
-    }
-    let blob = null;
-    let captureLabel = '';
-    // Đúng trang thử: ImageCapture mới mỗi tấm, takePhoto() không ép
-    // settings, chờ tối đa 6 giây. Lỗi/treo/không hỗ trợ đều rơi về
-    // khung video bên dưới, camera vẫn mở chụp tiếp, không mất tấm.
-    try {
-      blob = await takeCamPhotoBlob(camTrack);
-      if (blob) captureLabel = 'ảnh tĩnh';
-    } catch (_) { blob = null; }
-    if (!blob) {
-      if (!video.videoWidth || !video.videoHeight) {
-        await waitCamPreviewReady(video, camStream);
-      }
-      const canvas = document.createElement('canvas');
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-      blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-      captureLabel = canvas.width + '×' + canvas.height;
-    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) throw new Error('không tạo được ảnh từ camera');
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
@@ -4810,7 +4598,7 @@ async function capturePhoto() {
       `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}_${String(now.getMilliseconds()).padStart(3, '0')}.jpg`;
     const beforeIds = new Set(state.staged.map(it => it.id));
     const result = await addPhotos(
-      [new File([blob], name, { type: blob.type || 'image/jpeg', lastModified: now.getTime() })],
+      [new File([blob], name, { type: 'image/jpeg', lastModified: now.getTime() })],
       { quiet: true });
     const addedItem = state.staged.find(it => !beforeIds.has(it.id));
     if (addedItem) {
@@ -4820,14 +4608,13 @@ async function capturePhoto() {
     renderCamStrip();
     if (addedItem) flyThumbToStrip(addedItem);
     setCamSaved(result && result.draftFailures
-      ? 'Tấm vừa chụp chưa lưu bền được, đừng đóng app'
-      : (captureLabel ? 'Đã chụp ' + captureLabel : ''), 1400);
+      ? 'Tấm vừa chụp chưa lưu bền được, đừng đóng app' : '');
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
   } catch (err) {
     toast('Chưa chụp được tấm này: ' + ((err && err.message) || err));
   } finally {
     camBusy = false;
-    if (!$('camera').hidden && camStreamAlive()) $('cam-shutter').disabled = false;
+    $('cam-shutter').disabled = false;
   }
 }
 
@@ -5102,51 +4889,12 @@ function flyThumbToStrip(item) {
   } catch (_) {}
 }
 
-
-// Rung phan hoi khi chup: Safari iOS khong co navigator.vibrate, va tu
-// iOS 26.5 goi label.click() bang script cung khong rung. Cach duy nhat
-// tren web: cham tay that phai trung label cua <input switch> phu tren
-// nut chup -> Taptic Engine nay mot nhip, roi label chuyen click sang
-// nut chup. Android dung navigator.vibrate ngay trong cu cham (dong bo,
-// truoc moi await). Kem chop man hinh + nut co lai lam phan hoi hinh anh
-// phong khi may tat rung he thong.
-function shutterFeedbackFx() {
-  const fx = $('cam-shot-fx');
-  if (fx) { fx.classList.remove('go'); void fx.offsetWidth; fx.classList.add('go'); }
-}
-function bindShutterHaptic() {
-  const label = $('cam-haptic-label');
-  const sw = $('cam-haptic-switch');
-  const shutter = $('cam-shutter');
-  if (!label || !shutter) return;
-  if (sw) sw.addEventListener('click', e => e.stopPropagation());
-  label.addEventListener('pointerdown', () => {
-    if (!shutter.disabled) shutter.classList.add('pressed');
-  });
-  const release = () => shutter.classList.remove('pressed');
-  label.addEventListener('pointerup', release);
-  label.addEventListener('pointercancel', release);
-  label.addEventListener('pointerleave', release);
-  label.addEventListener('click', e => {
-    // Chi click cham tay that trung label moi chuyen sang nut chup;
-    // click tong hop tren switch (target = input) bo qua, tranh chup doi.
-    if (e.target !== label) return;
-    if (shutter.disabled) return;
-    shutter.click();
-  });
-}
-
 function bindCamera() {
   bindAudioMode();
   bindVideoQuality();
   bindSendConfirm();
-  $('capture-btn').addEventListener('pointerdown', () => prewarmCamera('photo'));
-  $('capture-btn').addEventListener('click', () => openCamera('photo'));
-  bindShutterHaptic();
+  $('capture-btn').addEventListener('click', () => $('camera-input').click());
   $('cam-shutter').addEventListener('click', () => {
-    // Phan hoi ngay trong cu cham: Android rung, moi may chop nhe.
-    if (navigator.vibrate) { try { navigator.vibrate(15); } catch (_) {} }
-    if (camMode !== 'video') shutterFeedbackFx();
     if (camMode === 'video') toggleRecording().catch(err => toast('Quay video lỗi: ' + ((err && err.message) || err), 9000));
     else capturePhoto();
   });
@@ -5504,85 +5252,14 @@ function bind() {
     $('category-form').hidden = true;
     renderQueue(); processQueue();
   });
-  // v58 vòng Camera iPhone: iOS chặn web tự mở lại camera sau khi bấm
-  // "Sử dụng ảnh" (không còn chạm tay) và không cho đổi chữ Làm lại/Sử dụng
-  // ảnh của iOS. Thử tự mở lại ngay; nếu iOS chặn thì hiện lớp của app:
-  // trái là Xong (thay vị trí Làm lại), chạm màn hình/nút phải là chụp tiếp.
-  let nativeLoop = { kind: 'photo', count: 0, timer: 0, thumbs: [] };
-  function showNativeLoop() {
-    let layer = $('native-loop');
-    if (!layer) {
-      layer = document.createElement('div'); layer.id = 'native-loop';
-      layer.innerHTML = '<label id="native-loop-next" for="camera-input">' +
-        '<span class="nl-pill" id="native-loop-meta"></span>' +
-        '<span class="nl-main" id="native-loop-main"></span>' +
-        '<span class="nl-strip" id="native-loop-strip"></span>' +
-        '<span id="native-loop-count"></span><span id="native-loop-title"></span>' +
-        '<span id="native-loop-hint">Chạm màn hình để tiếp tục</span></label>' +
-        '<button id="native-loop-done" type="button">Xong</button>' +
-        '<label id="native-loop-use" for="camera-input">Chụp tiếp</label>';
-      const st = document.createElement('style');
-      st.textContent = '#native-loop{position:fixed;inset:0;z-index:9999;background:linear-gradient(180deg,#d9edf1,#eef6f7);color:#102a3a;font-family:inherit}' +
-        '#native-loop-next{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:13px;padding:calc(22px + env(safe-area-inset-top)) 20px calc(104px + env(safe-area-inset-bottom));box-sizing:border-box;cursor:pointer;-webkit-tap-highlight-color:transparent}' +
-        '.nl-pill{background:#fff;border:1px solid #d7e7ec;border-radius:999px;padding:8px 14px;font-size:14px;font-weight:700;box-shadow:0 8px 22px rgba(38,84,104,.12)}' +
-        '.nl-main{display:block;width:min(88vw,430px);aspect-ratio:4/3;background:#fff;border:3px solid #facc15;border-radius:24px;overflow:hidden;box-shadow:0 18px 42px rgba(38,84,104,.20);position:relative}' +
-        '.nl-main img,.nl-main video{width:100%;height:100%;object-fit:cover;display:block}' +
-        '.nl-check{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;background:#16a34a;color:#fff;display:grid;place-items:center;font-size:20px;font-weight:900}' +
-        '.nl-strip{display:flex;gap:8px;justify-content:center;min-height:54px}' +
-        '.nl-thumb{width:54px;height:54px;border-radius:13px;overflow:hidden;background:#fff;border:2px solid #fff;box-shadow:0 6px 16px rgba(38,84,104,.16);position:relative}' +
-        '.nl-thumb.last{border-color:#facc15}.nl-thumb img,.nl-thumb video{width:100%;height:100%;object-fit:cover;display:block}' +
-        '.nl-plus{display:grid;place-items:center;color:#5b7d8c;font-size:26px;font-weight:300}' +
-        '#native-loop-count{font-size:15px;font-weight:700;color:#476878}#native-loop-title{font-size:30px;font-weight:850;line-height:1}' +
-        '#native-loop-hint{font-size:15px;color:#64808f}' +
-        '#native-loop-done,#native-loop-use{position:absolute;z-index:2;bottom:calc(26px + env(safe-area-inset-bottom));font-size:18px;font-weight:800;padding:14px 24px;border-radius:999px;cursor:pointer;-webkit-tap-highlight-color:transparent;box-shadow:0 10px 24px rgba(38,84,104,.16)}' +
-        '#native-loop-done{left:20px;background:#fff;border:1px solid #d7e7ec;color:#102a3a;font-family:inherit}' +
-        '#native-loop-use{right:20px;background:linear-gradient(145deg,#fde047,#facc15);color:#713f12}' +
-        'html[data-theme="dark"] #native-loop{background:linear-gradient(180deg,#0b1626,#0d1b2e);color:#eef6ff}' +
-        'html[data-theme="dark"] .nl-pill,html[data-theme="dark"] #native-loop-done{background:#132238;border-color:#263d5c;color:#eef6ff}';
-      document.head.appendChild(st); document.body.appendChild(layer);
-      $('native-loop-done').addEventListener('click', () => { layer.hidden = true; nativeLoop.count = 0; nativeLoop.thumbs.forEach(u => URL.revokeObjectURL(u)); nativeLoop.thumbs = []; });
-    }
-    const inputId = nativeLoop.kind === 'video' ? 'video-input' : 'camera-input';
-    $('native-loop-next').htmlFor = inputId; $('native-loop-use').htmlFor = inputId;
-    const proj = ($('project-picker') && $('project-picker').textContent.trim()) || 'Hiện trường PRO';
-    const cat = ($('category-picker') && $('category-picker').textContent.trim()) || '';
-    $('native-loop-meta').textContent = proj + (cat ? ' · ' + cat : '') + ' · ' + (nativeLoop.kind === 'video' ? 'Video' : 'Ảnh');
-    const last = nativeLoop.thumbs[nativeLoop.thumbs.length - 1];
-    const media = (url) => nativeLoop.kind === 'video'
-      ? '<video src="' + url + '" muted playsinline preload="metadata"></video>'
-      : '<img src="' + url + '" alt="">';
-    $('native-loop-main').innerHTML = (last ? media(last) : '') + '<span class="nl-check">✓</span>';
-    $('native-loop-strip').innerHTML = nativeLoop.thumbs.slice(-5).map((u, i, a) =>
-      '<span class="nl-thumb' + (i === a.length - 1 ? ' last' : '') + '">' + media(u) + '</span>').join('') +
-      '<span class="nl-thumb nl-plus">+</span>';
-    $('native-loop-count').textContent = 'Đã dùng ' + nativeLoop.count + (nativeLoop.kind === 'video' ? ' video' : ' ảnh');
-    $('native-loop-title').textContent = nativeLoop.kind === 'video' ? 'Quay tiếp' : 'Chụp tiếp';
-    $('native-loop-use').textContent = nativeLoop.kind === 'video' ? 'Quay tiếp' : 'Chụp tiếp';
-    layer.hidden = false;
-  }
-  function nativeLoopChange(kind, e) {
-    const files = [...e.target.files]; e.target.value = '';
-    if (!files.length) return;
-    if (nativeLoop.kind !== kind) { nativeLoop.count = 0; nativeLoop.thumbs.forEach(u => URL.revokeObjectURL(u)); nativeLoop.thumbs = []; }
-    nativeLoop.kind = kind; nativeLoop.count += files.length;
-    files.forEach(f => nativeLoop.thumbs.push(URL.createObjectURL(f)));
-    while (nativeLoop.thumbs.length > 6) URL.revokeObjectURL(nativeLoop.thumbs.shift());
-    addPhotos(files);
-    // Thử tự quay lại camera ngay (một số bản iOS cho phép); iOS chặn thì
-    // lớp Xong/Chụp tiếp hiện sau 450ms, chạm một cái là vào camera tiếp.
-    try { $(kind === 'video' ? 'video-input' : 'camera-input').click(); } catch (_) {}
-    clearTimeout(nativeLoop.timer);
-    nativeLoop.timer = setTimeout(showNativeLoop, 450);
-  }
-  $('camera-input').addEventListener('change', (e) => nativeLoopChange('photo', e));
-  $('video-input').addEventListener('change', (e) => nativeLoopChange('video', e));
+  $('camera-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('camera-input').click(),50); });
+  $('video-input').addEventListener('change', (e) => { const n=e.target.files.length; addPhotos(e.target.files); e.target.value=''; if(n) setTimeout(()=>$('video-input').click(),50); });
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
-  $('record-btn').addEventListener('pointerdown', () => prewarmCamera('video'));
-  $('record-btn').addEventListener('click', () => openCamera('video'));
+  $('record-btn').addEventListener('click', () => $('video-input').click());
   $('retry-btn').addEventListener('click', () => processQueue(true));
   $('toggle-history').addEventListener('click', () => { const l=$('sent-list'); l.hidden=!l.hidden; $('toggle-history').textContent=l.hidden?'Chi tiết lịch sử gửi ▸':'Chi tiết lịch sử gửi ▾'; });
   $('sent-list').addEventListener('click', (e) => {
-    if (e.target.closest('[data-empty-capture]')) { setTab('capture'); openCamera('photo'); return; }
+    if (e.target.closest('[data-empty-capture]')) { setTab('capture'); $('camera-input').click(); return; }
     if (e.target.closest('[data-history-retry]')) {
       state.historyError = '';
       ensureHistoryDrive(true);
@@ -5837,7 +5514,7 @@ if (typeof module !== 'undefined') module.exports = {
   lineIcon, trashIcon, formatDuration, mergeCatalog, createSha256,
   AUDIO_MODES, AUDIO_MODE_KEY, normalizeAudioMode, readAudioMode,
   audioConstraintsForMode, audioBitrateForMode, recorderOptionsForMode,
-  requestCamStream, requestPhotoCamStream, waitCamPreviewReady, takeCamPhotoBlob, prewarmCamera,
+  requestCamStream,
   VIDEO_QUALITIES, VIDEO_QUALITY_KEY, normalizeVideoQuality, readVideoQuality,
   videoConstraintsForQuality, actualVideoQualityLabel, videoQualityRank,
   qualityFallbackOrder, isQueuePaused, queuePauseLabel, pausedUploadError,

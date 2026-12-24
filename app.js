@@ -4238,9 +4238,12 @@ async function toggleRecording() {
 // kính/viên thuốc màu mè. Bấm Chụp ảnh mở Ảnh, Quay video mở Video; chụp
 // liên tục, mỗi tấm lưu nháp bền ngay. Đóng/Xong không mất ảnh đã chụp.
 // Lỗi quyền/không có camera: báo rõ + đường dự phòng Camera iPhone gốc /
-// thư viện. HDR/chế độ đêm không có trong getUserMedia nên giữ nút HDR
-// kín đáo ở góc trên phải.
+// thư viện. v59: nút chính chụp/quay ngay trong app nên không có màn
+// Làm lại/Sử dụng ảnh của iOS; ảnh ưu tiên ImageCapture.takePhoto() để
+// lấy ảnh tĩnh độ phân giải cao nhất máy cấp (Safari 18.4+), lỗi/không có
+// thì lấy khung video. HDR/chế độ đêm gốc vẫn ở nút HDR góc trên phải.
 let camStream = null, camTrack = null, camBusy = false, camOpening = false;
+let camImageCapture = null, camPhotoCaps = null, camPhotoTrack = null;
 let camStreamKey = '', camKeepTimer = null;
 let camSessionIds = [], camFlashOn = false, camMode = 'photo';
 const camSaveState = new Map(); // id -> 'saved'|'error': ✓ chỉ khi lưu bền xong
@@ -4313,6 +4316,7 @@ function stopCameraStream() {
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); }
   camStream = null; camTrack = null; camStreamKey = ''; camFlashOn = false;
+  camImageCapture = null; camPhotoCaps = null; camPhotoTrack = null;
   lastVideoSettings = null;
   if (camExposureTimer) { clearTimeout(camExposureTimer); camExposureTimer = null; }
   const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
@@ -4586,11 +4590,51 @@ async function capturePhoto() {
   camBusy = true;
   $('cam-shutter').disabled = true;
   try {
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+    let blob = null;
+    let captureLabel = '';
+    // Đường chính v59: ảnh tĩnh thật qua ImageCapture, chụp xong ở nguyên
+    // camera chụp tiếp, iOS không chen màn Làm lại/Sử dụng ảnh. Giới hạn
+    // cạnh dài 4032 để vòng chụp nhanh/bền; máy cấp thấp hơn thì lấy mức
+    // cao nhất máy có. Mọi lỗi đều rơi về khung video bên dưới, không mất tấm.
+    if (camTrack && typeof window.ImageCapture === 'function') {
+      try {
+        if (!camImageCapture || camPhotoTrack !== camTrack) {
+          camImageCapture = new window.ImageCapture(camTrack);
+          camPhotoTrack = camTrack;
+          camPhotoCaps = camImageCapture.getPhotoCapabilities
+            ? await camImageCapture.getPhotoCapabilities().catch(() => null) : null;
+        }
+        const caps = camPhotoCaps || {};
+        const maxW = caps.imageWidth && caps.imageWidth.max;
+        const maxH = caps.imageHeight && caps.imageHeight.max;
+        const settings = { redEyeReduction: false };
+        if (maxW && maxH) {
+          const scale = Math.min(1, 4032 / Math.max(maxW, maxH), 3024 / Math.min(maxW, maxH));
+          settings.imageWidth = Math.max(1, Math.round(maxW * scale));
+          settings.imageHeight = Math.max(1, Math.round(maxH * scale));
+        }
+        const fillModes = Array.isArray(caps.fillLightMode) ? caps.fillLightMode : [];
+        const wantedFill = camFlashOn ? 'flash' : 'off';
+        if (fillModes.includes(wantedFill)) settings.fillLightMode = wantedFill;
+        try {
+          blob = await camImageCapture.takePhoto(settings);
+        } catch (_) {
+          blob = await camImageCapture.takePhoto();
+        }
+        if (blob && blob.size) {
+          captureLabel = settings.imageWidth && settings.imageHeight
+            ? settings.imageWidth + '×' + settings.imageHeight : 'ảnh tĩnh';
+        } else blob = null;
+      } catch (_) { blob = null; }
+    }
+    if (!blob) {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+      captureLabel = canvas.width + '×' + canvas.height;
+    }
     if (!blob) throw new Error('không tạo được ảnh từ camera');
     const now = new Date();
     const pad = n => String(n).padStart(2, '0');
@@ -4608,7 +4652,8 @@ async function capturePhoto() {
     renderCamStrip();
     if (addedItem) flyThumbToStrip(addedItem);
     setCamSaved(result && result.draftFailures
-      ? 'Tấm vừa chụp chưa lưu bền được, đừng đóng app' : '');
+      ? 'Tấm vừa chụp chưa lưu bền được, đừng đóng app'
+      : (captureLabel ? 'Đã chụp ' + captureLabel : ''), 1400);
     if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
   } catch (err) {
     toast('Chưa chụp được tấm này: ' + ((err && err.message) || err));
@@ -4893,7 +4938,7 @@ function bindCamera() {
   bindAudioMode();
   bindVideoQuality();
   bindSendConfirm();
-  $('capture-btn').addEventListener('click', () => $('camera-input').click());
+  $('capture-btn').addEventListener('click', () => openCamera('photo'));
   $('cam-shutter').addEventListener('click', () => {
     if (camMode === 'video') toggleRecording().catch(err => toast('Quay video lỗi: ' + ((err && err.message) || err), 9000));
     else capturePhoto();
@@ -5299,11 +5344,11 @@ function bind() {
   $('camera-input').addEventListener('change', (e) => nativeLoopChange('photo', e));
   $('video-input').addEventListener('change', (e) => nativeLoopChange('video', e));
   $('gallery-input').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
-  $('record-btn').addEventListener('click', () => $('video-input').click());
+  $('record-btn').addEventListener('click', () => openCamera('video'));
   $('retry-btn').addEventListener('click', () => processQueue(true));
   $('toggle-history').addEventListener('click', () => { const l=$('sent-list'); l.hidden=!l.hidden; $('toggle-history').textContent=l.hidden?'Chi tiết lịch sử gửi ▸':'Chi tiết lịch sử gửi ▾'; });
   $('sent-list').addEventListener('click', (e) => {
-    if (e.target.closest('[data-empty-capture]')) { setTab('capture'); $('camera-input').click(); return; }
+    if (e.target.closest('[data-empty-capture]')) { setTab('capture'); openCamera('photo'); return; }
     if (e.target.closest('[data-history-retry]')) {
       state.historyError = '';
       ensureHistoryDrive(true);

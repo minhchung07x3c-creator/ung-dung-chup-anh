@@ -537,14 +537,11 @@ function readVideoQuality(storage) {
 }
 let videoQuality = readVideoQuality();
 let lastVideoSettings = null;
-function videoConstraintsForQuality(q, landscape) {
+function videoConstraintsForQuality(q) {
   const v = VIDEO_QUALITIES[normalizeVideoQuality(q)];
-  const size = camOrientedSize(v.width, v.height,
-    landscape == null ? (typeof window !== 'undefined' && window.innerWidth > window.innerHeight) : landscape);
   return { facingMode: 'environment',
-    width: { ideal: size.width, max: Math.max(v.width, v.height) },
-    height: { ideal: size.height, max: Math.max(v.width, v.height) },
-    aspectRatio: { ideal: size.width / size.height },
+    width: { ideal: v.width, max: v.width },
+    height: { ideal: v.height, max: v.height },
     frameRate: { ideal: v.frameRate, max: 60 } };
 }
 /* camOrientation:start */
@@ -4519,7 +4516,7 @@ function renderCamStrip() {
   updateCamHeader();
 }
 function camKeyFor(mode) {
-  return (mode === 'video' ? `video|${videoQuality}|${audioMode}` : 'photo') + '|' + (camIsLandscape() ? 'landscape' : 'portrait');
+  return mode === 'video' ? `video|${videoQuality}|${audioMode}` : 'photo';
 }
 function camStreamAlive() {
   return Boolean(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'));
@@ -4683,7 +4680,7 @@ async function startCamStream(mode) {
       try {
         const got = await requestCamStream(
           c => navigator.mediaDevices.getUserMedia(c),
-          videoConstraintsForQuality(q, camIsLandscape()), audioMode);
+          videoConstraintsForQuality(q), audioMode);
         camStream = got.stream;
         lastAudioSettings = got.settings;
         if (got.fellBack) {
@@ -4699,10 +4696,8 @@ async function startCamStream(mode) {
     }
     if (!camStream) throw lastErr || new Error('không mở được camera quay video');
   } else {
-    const photoSize = camOrientedSize(4032, 3024, camIsLandscape());
     const videoConstraints = { facingMode: { ideal: 'environment' },
-      width: { ideal: photoSize.width }, height: { ideal: photoSize.height },
-      aspectRatio: { ideal: photoSize.width / photoSize.height } };
+      width: { ideal: 4032 }, height: { ideal: 3024 } };
     camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
     lastAudioSettings = null;
   }
@@ -4826,6 +4821,12 @@ async function capturePhoto() {
   $('cam-shutter').disabled = true;
   try {
     const canvas = document.createElement('canvas');
+    if (camZoom <= 1) {
+      // Chất lượng gốc như bản đầu tối: lấy trọn khung hình, không cắt vùng nhìn thấy.
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+    } else {
     const digitalZoom = Math.max(1, camDigitalZoom());
     const box = $('camera');
     const visible = camVisibleSourceRect(video.videoWidth, video.videoHeight,
@@ -4841,6 +4842,7 @@ async function capturePhoto() {
     canvas.width = cropW;
     canvas.height = cropH;
     canvas.getContext('2d').drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
+    }
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.92));
     if (!blob) throw new Error('không tạo được ảnh từ camera');
     const now = new Date();

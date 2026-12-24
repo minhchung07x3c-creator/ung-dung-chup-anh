@@ -537,12 +537,24 @@ function readVideoQuality(storage) {
 }
 let videoQuality = readVideoQuality();
 let lastVideoSettings = null;
-function videoConstraintsForQuality(q) {
+function videoConstraintsForQuality(q, landscape) {
   const v = VIDEO_QUALITIES[normalizeVideoQuality(q)];
+  // v79: xin đúng khổ theo hướng cầm máy. Trước đây luôn xin khổ ngang
+  // (vd 4K 3840x2160) kể cả cầm dọc, cạnh cao bị khóa ở cạnh ngắn nên
+  // iOS cấp khung lệch hướng và preview co giữa màn sau đổi chất lượng.
+  const size = camOrientedSize(v.width, v.height, Boolean(landscape));
   return { facingMode: 'environment',
-    width: { ideal: v.width, max: v.width },
-    height: { ideal: v.height, max: v.height },
+    width: { ideal: size.width, max: size.width },
+    height: { ideal: size.height, max: size.height },
     frameRate: { ideal: v.frameRate, max: 60 } };
+}
+function photoConstraintsForOrientation(landscape) {
+  const size = camOrientedSize(4032, 3024, Boolean(landscape));
+  return { facingMode: { ideal: 'environment' },
+    width: { ideal: size.width }, height: { ideal: size.height } };
+}
+function shouldRebindCamPreview(pendingStream, currentStream, recording) {
+  return Boolean(pendingStream && pendingStream === currentStream && !recording);
 }
 /* camOrientation:start */
 function camViewportLandscape(w, h) { return Number(w) > Number(h); }
@@ -4410,6 +4422,7 @@ async function toggleRecording() {
 // kín đáo ở góc trên phải.
 let camStream = null, camTrack = null, camBusy = false, camOpening = false;
 let camStreamKey = '', camKeepTimer = null;
+let camPreviewRebindStream = null;
 let camSessionIds = [], camFlashOn = false, camMode = 'photo';
 const camSaveState = new Map(); // id -> 'saved'|'error': ✓ chỉ khi lưu bền xong
 let camExposureTimer = null, camSuppressFocusUntil = 0;
@@ -4541,8 +4554,12 @@ function renderCamStrip() {
     : '<div class="cam-thumb cam-thumb-empty" aria-hidden="true"></div>';
   updateCamHeader();
 }
-function camKeyFor(mode) {
-  return mode === 'video' ? `video|${videoQuality}|${audioMode}` : 'photo';
+function camKeyFor(mode, landscape) {
+  const orientation = (landscape === undefined ? camIsLandscape() : landscape)
+    ? 'ngang' : 'doc';
+  return mode === 'video'
+    ? `video|${videoQuality}|${audioMode}|${orientation}`
+    : `photo|${orientation}`;
 }
 function camStreamAlive() {
   return Boolean(camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'));
@@ -4558,6 +4575,7 @@ function stopCameraStream() {
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); }
   camStream = null; camTrack = null; camStreamKey = ''; camFlashOn = false;
+  camPreviewRebindStream = null;
   lastVideoSettings = null;
   if (camExposureTimer) { clearTimeout(camExposureTimer); camExposureTimer = null; }
   const expBox = $('cam-exposure'); if (expBox) expBox.hidden = true;
@@ -4693,6 +4711,22 @@ function reviveCamPreviewIfStalled() {
   if (pr && pr.catch) pr.catch(() => {});
   fitCamPreview();
 }
+function handleCamPreviewMetadata() {
+  fitCamPreview();
+  const pending = camPreviewRebindStream;
+  if (!pending || pending !== camStream) return;
+  // Chỉ gắn lại đúng một lần cho luồng mới, mô phỏng thoát-vào lại vốn
+  // làm hết co. Đang quay thì bỏ qua hẳn, không chạm preview giữa file.
+  camPreviewRebindStream = null;
+  if (!shouldRebindCamPreview(pending, camStream, isRecordingNow())) return;
+  const v = $('cam-preview');
+  if (!v) return;
+  v.srcObject = null;
+  v.srcObject = camStream;
+  const pr = v.play();
+  if (pr && pr.catch) pr.catch(() => {});
+  fitCamPreview();
+}
 function fitCamPreview() {
   const v = $('cam-preview'); const box = $('camera');
   if (!v || !box) return;
@@ -4708,7 +4742,8 @@ async function startCamStream(mode) {
   document.body.classList.add('camera-open');
   setCameraChrome(true);
   syncCamViewportSize();
-  const wantedKey = camKeyFor(mode);
+  const landscape = camIsLandscape();
+  const wantedKey = camKeyFor(mode, landscape);
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStreamAlive() && camStreamKey === wantedKey) {
     camTrack = camStream.getVideoTracks()[0] || null;
@@ -4729,7 +4764,7 @@ async function startCamStream(mode) {
       try {
         const got = await requestCamStream(
           c => navigator.mediaDevices.getUserMedia(c),
-          videoConstraintsForQuality(q), audioMode);
+          videoConstraintsForQuality(q, landscape), audioMode);
         camStream = got.stream;
         lastAudioSettings = got.settings;
         if (got.fellBack) {
@@ -4745,8 +4780,7 @@ async function startCamStream(mode) {
     }
     if (!camStream) throw lastErr || new Error('không mở được camera quay video');
   } else {
-    const videoConstraints = { facingMode: { ideal: 'environment' },
-      width: { ideal: 4032 }, height: { ideal: 3024 } };
+    const videoConstraints = photoConstraintsForOrientation(landscape);
     camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
     lastAudioSettings = null;
   }
@@ -4763,6 +4797,7 @@ async function startCamStream(mode) {
       }
     }
   }
+  camPreviewRebindStream = camStream;
   $('cam-preview').srcObject = camStream;
   fitCamPreview(); ensureCamPreviewPlaying();
   renderCamControls();
@@ -5311,7 +5346,7 @@ function bindCamera() {
     try { await camTrack.applyConstraints({ advanced: [adv] }); } catch (_) {}
   });
   const preview = $('cam-preview');
-  preview.addEventListener('loadedmetadata', fitCamPreview);
+  preview.addEventListener('loadedmetadata', handleCamPreviewMetadata);
   preview.addEventListener('resize', fitCamPreview);
   preview.addEventListener('canplay', ensureCamPreviewPlaying);
   preview.addEventListener('stalled', reviveCamPreviewIfStalled);
@@ -5327,15 +5362,8 @@ function bindCamera() {
   // Đưa camera + lightbox ra body để main xoay ngược không kéo theo.
   ['camera','lightbox'].forEach(id => { const el = $(id); if (el && el.parentNode !== document.body) document.body.appendChild(el); });
   const syncAppPortraitLock = () => {
-    // v78: kich thuoc viewport THAT (iOS giu dvh/dvw huong cu sau xoay
-    // lam main xoay nguoc bi co/tran, banner cat chu nhu anh anh gui).
-    const vv = window.visualViewport;
-    const vw = Math.round((vv && vv.width) || window.innerWidth || 0);
-    const vh = Math.round((vv && vv.height) || window.innerHeight || 0);
-    if (vw > 0 && vh > 0) {
-      document.documentElement.style.setProperty('--app-vw', vw + 'px');
-      document.documentElement.style.setProperty('--app-vh', vh + 'px');
-    }
+    // v79: main ngang bám trực tiếp 100dvh/100dvw trong CSS, không dùng
+    // số visualViewport JS đo lúc xoay (iOS cập nhật chậm, dễ giữ khổ cũ).
     const cam = $('camera'), lb = $('lightbox');
     const freeRotate = (cam && !cam.hidden) || (lb && !lb.hidden);
     const landscape = window.innerWidth > window.innerHeight;
@@ -5989,7 +6017,9 @@ if (typeof module !== 'undefined') module.exports = {
   audioConstraintsForMode, audioBitrateForMode, recorderOptionsForMode,
   requestCamStream,
   VIDEO_QUALITIES, VIDEO_QUALITY_KEY, normalizeVideoQuality, readVideoQuality,
-  videoConstraintsForQuality, actualVideoQualityLabel, videoQualityRank,
+  videoConstraintsForQuality, photoConstraintsForOrientation,
+  shouldRebindCamPreview, camKeyFor,
+  actualVideoQualityLabel, videoQualityRank,
   qualityFallbackOrder, isQueuePaused, queuePauseLabel, pausedUploadError,
   isHeavyWork, showBusy, updateBusy, hideBusy, withBusy, busyYield,
   buildflowReceipt, buildflowDisplayPath, normalizeBuildflowItems,

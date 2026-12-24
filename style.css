@@ -2392,14 +2392,13 @@ body.app-doc-nguoc{overflow:hidden}
    khong doi khi mo/dong xem anh. */
 .hero{flex:none!important;position:relative;z-index:5}
 
-/* v78: app chinh co dinh doc that khi xoay ngang. Ban cu width:100dvh
-   height:100dvw nhung max-height:100dvh cua main (v42) khong duoc go
-   -> chieu cao main bi bop con bang be ngang man ngang, app co giua
-   man, banner cat chu, tab chong nhau (anh anh gui 25/12). Dung kich
-   thuoc viewport that JS cap (--app-vw/--app-vh), go max-height. */
+/* v79: trang chinh co dinh doc khi xoay ngang, bam truc tiep kho man
+   hinh 100dvh/100dvw, khong phu thuoc so viewport JS do luc xoay
+   (iOS cap nhat cham, de giu kho cu lam main co/tran). Camera/lightbox
+   nam ngoai main nen van xoay theo may. */
 body.app-doc-nguoc main{
-  width:var(--app-vh,100dvh)!important;
-  height:var(--app-vw,100dvw)!important;
+  width:100dvh!important;
+  height:100dvw!important;
   max-width:none!important;max-height:none!important;
   padding-top:6px;
   padding-bottom:6px;

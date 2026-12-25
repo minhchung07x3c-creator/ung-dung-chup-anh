@@ -4014,6 +4014,8 @@ function renderVideoQuality() {
 }
 function setVideoQuality(q) {
   videoQuality = normalizeVideoQuality(q);
+  camDiagLog('doi-chat-luong', 'q=' + videoQuality);
+  camDiagLater('doi-chat-luong');
   try { localStorage.setItem(VIDEO_QUALITY_KEY, videoQuality); } catch (_) {}
   renderVideoQuality();
 }
@@ -4431,6 +4433,143 @@ let camZoom = 1, camZoomMode = 1, camNativeZoom = null;
 let camZoomFocus = { x: 0.5, y: 0.5 };
 let camZoomApplying = false, camZoomPending = false;
 let camOrientationTimer = null, camOrientationRestarting = false;
+/* ===== NHAT KY CHAN DOAN TAM (25/12, loi preview video co khi chuyen
+   che do quay / xoay ngang-doc tren iPhone that) =====
+   Cong cu tam de tim goc loi: chi GHI trang thai, khong doi hanh vi
+   stream/chat luong/layout. GO TOAN BO khoi nay + cac dong camDiag*
+   + CSS #cam-diag-* sau khi tim ra goc va sua xong. */
+const camDiagLines = [];
+let camDiagSeq = 0;
+let camDiagLastLandscape = null;
+const camDiagFitThrottle = {};
+function camDiagNum(n) { return Math.round((Number(n) || 0) * 10) / 10; }
+function camDiagRect(el) {
+  if (!el) return '-';
+  try {
+    const r = el.getBoundingClientRect();
+    return [r.x, r.y, r.width, r.height].map(camDiagNum).join(',');
+  } catch (_) { return '-'; }
+}
+function camDiagLog(event, extra) {
+  try {
+    const v = $('cam-preview');
+    const box = $('camera');
+    const vv = window.visualViewport;
+    let track = '-';
+    try {
+      const s = camTrack && camTrack.getSettings ? camTrack.getSettings() : null;
+      if (s) track = [s.width || '-', s.height || '-',
+        s.frameRate ? camDiagNum(s.frameRate) : '-',
+        (s.zoom != null ? camDiagNum(s.zoom) : '-')].join('x');
+    } catch (_) {}
+    let fit = '-', tf = '-', ctf = '-';
+    try {
+      if (v) {
+        const cs = getComputedStyle(v);
+        fit = cs.objectFit || '-';
+        ctf = cs.transform || '-';
+        tf = v.style.transform || '-';
+      }
+    } catch (_) {}
+    const line = [
+      new Date().toISOString().slice(11, 23),
+      '#' + (++camDiagSeq),
+      event,
+      extra || '',
+      'mode=' + camMode,
+      'q=' + videoQuality,
+      'key=' + (camStreamKey || '-'),
+      'land=' + (camIsLandscape() ? 1 : 0),
+      'inner=' + window.innerWidth + 'x' + window.innerHeight,
+      'vv=' + (vv ? camDiagNum(vv.width) + 'x' + camDiagNum(vv.height) +
+        '@' + camDiagNum(vv.scale) : '-'),
+      'camRect=' + camDiagRect(box),
+      'vidRect=' + camDiagRect(v),
+      'vidWH=' + (v ? (v.videoWidth || 0) + 'x' + (v.videoHeight || 0) : '-'),
+      'track=' + track,
+      'fit=' + fit,
+      'tf=' + tf,
+      'ctf=' + ctf,
+      'rs=' + (v ? v.readyState : '-'),
+      'paused=' + (v ? (v.paused ? 1 : 0) : '-'),
+      'zoom=' + camZoom + '/' + camZoomMode,
+      'rec=' + (isRecordingNow() ? 1 : 0),
+      'hidden=' + (box && box.hidden ? 1 : 0)
+    ].filter(Boolean).join(' ');
+    camDiagLines.push(line);
+    if (camDiagLines.length > 100) camDiagLines.splice(0, camDiagLines.length - 100);
+    const pre = $('cam-diag-text');
+    const panel = $('cam-diag-panel');
+    if (pre && panel && !panel.hidden) {
+      pre.textContent = camDiagLines.join('\n');
+      pre.scrollTop = pre.scrollHeight;
+    }
+  } catch (_) {}
+}
+function camDiagLater(label) {
+  [300, 1000].forEach(ms => setTimeout(() => camDiagLog(label + '+' + ms + 'ms'), ms));
+}
+function ensureCamDiagUI() {
+  const box = $('camera');
+  if (!box || $('cam-diag-btn')) return;
+  const btn = document.createElement('button');
+  btn.id = 'cam-diag-btn';
+  btn.type = 'button';
+  btn.textContent = 'Nhật ký';
+  btn.setAttribute('aria-label', 'Mở nhật ký chẩn đoán camera');
+  const panel = document.createElement('div');
+  panel.id = 'cam-diag-panel';
+  panel.hidden = true;
+  panel.innerHTML =
+    '<div id="cam-diag-head"><b>Nhật ký chẩn đoán</b>' +
+    '<span><button id="cam-diag-copy" type="button">Sao chép nhật ký</button>' +
+    '<button id="cam-diag-close" type="button">Đóng</button></span></div>' +
+    '<pre id="cam-diag-text"></pre>';
+  box.appendChild(btn);
+  box.appendChild(panel);
+  const stop = e => e.stopPropagation();
+  [btn, panel].forEach(el => {
+    el.addEventListener('touchstart', stop, { passive: true });
+    el.addEventListener('touchend', stop, { passive: true });
+    el.addEventListener('click', stop);
+  });
+  btn.addEventListener('click', () => {
+    camDiagLog('mo-nhat-ky');
+    const pre = $('cam-diag-text');
+    if (pre) pre.textContent = camDiagLines.join('\n');
+    panel.hidden = false;
+    if (pre) pre.scrollTop = pre.scrollHeight;
+  });
+  $('cam-diag-close').addEventListener('click', () => { panel.hidden = true; });
+  $('cam-diag-copy').addEventListener('click', async () => {
+    const copyBtn = $('cam-diag-copy');
+    const text = camDiagLines.join('\n');
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch (_) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch (_) {}
+    }
+    if (copyBtn) {
+      copyBtn.textContent = ok ? 'Đã sao chép' : 'Chưa chép được';
+      setTimeout(() => { copyBtn.textContent = 'Sao chép nhật ký'; }, 2000);
+    }
+  });
+}
+/* ===== HET NHAT KY CHAN DOAN TAM ===== */
+
 function clampCamZoom(v, min, max) { return Math.min(max, Math.max(min, v)); }
 /* modeForZoom:start */
 function modeForZoom(z, prev) {
@@ -4705,14 +4844,17 @@ function reviveCamPreviewIfStalled() {
   if (!stalled) return;
   // Gan lai srcObject chi dung preview, khong dung stream dang quay/luu
   // nen chat luong va file dang quay khong doi.
+  camDiagLog('rebind-revive');
   v.srcObject = null;
   v.srcObject = camStream;
   const pr = v.play();
   if (pr && pr.catch) pr.catch(() => {});
-  fitCamPreview();
+  fitCamPreview('revive');
+  camDiagLater('rebind-revive');
 }
 function handleCamPreviewMetadata() {
-  fitCamPreview();
+  camDiagLog('loadedmetadata');
+  fitCamPreview('loadedmetadata');
   const pending = camPreviewRebindStream;
   if (!pending || pending !== camStream) return;
   // Chỉ gắn lại đúng một lần cho luồng mới, mô phỏng thoát-vào lại vốn
@@ -4721,15 +4863,24 @@ function handleCamPreviewMetadata() {
   if (!shouldRebindCamPreview(pending, camStream, isRecordingNow())) return;
   const v = $('cam-preview');
   if (!v) return;
+  camDiagLog('rebind-preview');
   v.srcObject = null;
   v.srcObject = camStream;
   const pr = v.play();
   if (pr && pr.catch) pr.catch(() => {});
-  fitCamPreview();
+  fitCamPreview('rebind');
+  camDiagLater('rebind-preview');
 }
-function fitCamPreview() {
+function fitCamPreview(source) {
   const v = $('cam-preview'); const box = $('camera');
   if (!v || !box) return;
+  if (source) {
+    const now = Date.now();
+    if (!camDiagFitThrottle[source] || now - camDiagFitThrottle[source] > 250) {
+      camDiagFitThrottle[source] = now;
+      camDiagLog('fit', 'src=' + source);
+    }
+  }
   // Phu kin bang CSS object-fit:cover theo hop that sau xoay; bo kich
   // thuoc px cung cua huong cu (nguyen nhan co nho/den sau xoay).
   v.style.width = '100%'; v.style.height = '100%';
@@ -4744,12 +4895,14 @@ async function startCamStream(mode) {
   syncCamViewportSize();
   const landscape = camIsLandscape();
   const wantedKey = camKeyFor(mode, landscape);
+  camDiagLog('start-stream', 'want=' + wantedKey + ' mode=' + mode);
   if (camKeepTimer) { clearTimeout(camKeepTimer); camKeepTimer = null; }
   if (camStreamAlive() && camStreamKey === wantedKey) {
     camTrack = camStream.getVideoTracks()[0] || null;
     lastVideoSettings = camTrack && camTrack.getSettings ? camTrack.getSettings() : lastVideoSettings;
     $('cam-preview').srcObject = camStream;
-    fitCamPreview(); ensureCamPreviewPlaying();
+    camDiagLog('stream-tai-su-dung', 'key=' + wantedKey);
+    fitCamPreview('start-reuse'); ensureCamPreviewPlaying();
     renderCamControls(true);
     updateCamHeader();
     updateFxMode();
@@ -4762,9 +4915,11 @@ async function startCamStream(mode) {
     let lastErr = null;
     for (const q of qualityFallbackOrder(videoQuality)) {
       try {
+        const vc = videoConstraintsForQuality(q, landscape);
+        camDiagLog('xin-stream-video', 'q=' + q + ' c=' + JSON.stringify(vc));
         const got = await requestCamStream(
           c => navigator.mediaDevices.getUserMedia(c),
-          videoConstraintsForQuality(q, landscape), audioMode);
+          vc, audioMode);
         camStream = got.stream;
         lastAudioSettings = got.settings;
         if (got.fellBack) {
@@ -4781,6 +4936,7 @@ async function startCamStream(mode) {
     if (!camStream) throw lastErr || new Error('không mở được camera quay video');
   } else {
     const videoConstraints = photoConstraintsForOrientation(landscape);
+    camDiagLog('xin-stream-anh', 'c=' + JSON.stringify(videoConstraints));
     camStream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
     lastAudioSettings = null;
   }
@@ -4799,7 +4955,9 @@ async function startCamStream(mode) {
   }
   camPreviewRebindStream = camStream;
   $('cam-preview').srcObject = camStream;
-  fitCamPreview(); ensureCamPreviewPlaying();
+  camDiagLog('stream-moi', 'key=' + wantedKey);
+  fitCamPreview('start-new'); ensureCamPreviewPlaying();
+  camDiagLater('stream-moi');
   renderCamControls();
   updateCamHeader();
   updateFxMode();
@@ -4834,6 +4992,8 @@ function setCamModeUI(mode) {
 async function switchCamMode(mode) {
   const next = mode === 'video' ? 'video' : 'photo';
   if (next === camMode) return;
+  camDiagLog('chuyen-che-do', camMode + '->' + next);
+  camDiagLater('chuyen-che-do');
   const token = camSessionToken;
   // Đang quay mà đổi VIDEO/ẢNH: dừng + lưu nền, giao diện đổi ngay sang
   // chế độ mới (nút tròn, hết Huỷ quay), không trạng thái nửa vời.
@@ -4856,6 +5016,7 @@ async function switchCamMode(mode) {
   setCamSaved('Đang mở camera…');
   try {
     await startCamStream(next);
+    camDiagLog('chuyen-che-do-xong', 'mode=' + next);
     if (token !== camSessionToken || $('camera').hidden) return;
     $('cam-error').hidden = true;
     $('cam-shutter').disabled = false;
@@ -4868,6 +5029,8 @@ async function switchCamMode(mode) {
 }
 async function openCamera(mode) {
   if (camOpening || !$('camera').hidden) return;
+  camDiagLog('mo-camera', 'mode=' + (mode || 'photo'));
+  camDiagLater('mo-camera');
   camSessionToken += 1;
   camSessionIds = [];
   closeRecorderUI();
@@ -5234,10 +5397,13 @@ function flyThumbToStrip(item) {
 }
 
 async function handleCamOrientationChange() {
-  fitCamPreview();
+  camDiagLog('xoay-handle');
+  fitCamPreview('xoay-handle');
   const box = $('camera');
   if (!box || box.hidden || !camStreamAlive()) return;
   const wantedKey = camKeyFor(camMode);
+  camDiagLog('xoay-handle-key', 'want=' + wantedKey + ' cur=' + camStreamKey +
+    ' restarting=' + (camOrientationRestarting ? 1 : 0));
   if (wantedKey === camStreamKey || camOrientationRestarting) return;
   // Đang quay: không đổi stream giữa file (dễ đứt/hỏng đoạn); preview
   // vẫn fit + pinch zoom tiếp, dừng quay xong mở lại sẽ theo hướng mới.
@@ -5263,9 +5429,15 @@ function syncCamViewportSize() {
   const box = $('camera');
   if (!box || box.hidden) return;
   box.style.width = ''; box.style.height = '';
-  fitCamPreview();
+  fitCamPreview('sync-viewport');
 }
 function scheduleCamOrientationCheck() {
+  const landNow = camIsLandscape();
+  if (camDiagLastLandscape !== landNow) {
+    camDiagLastLandscape = landNow;
+    camDiagLog('xoay-schedule', 'land=' + (landNow ? 1 : 0));
+    camDiagLater('xoay');
+  }
   // iOS PWA cập nhật viewport chậm sau xoay: đồng bộ kích thước + fit
   // nhiều mốc, chỉ restart stream một lần khi hướng đã ổn định.
   [0, 120, 350, 700].forEach(ms => setTimeout(syncCamViewportSize, ms));
@@ -5274,6 +5446,7 @@ function scheduleCamOrientationCheck() {
   camOrientationTimer = setTimeout(handleCamOrientationChange, 260);
 }
 function bindCamera() {
+  ensureCamDiagUI();
   bindAudioMode();
   bindVideoQuality();
   bindSendConfirm();
@@ -5347,8 +5520,9 @@ function bindCamera() {
   });
   const preview = $('cam-preview');
   preview.addEventListener('loadedmetadata', handleCamPreviewMetadata);
-  preview.addEventListener('resize', fitCamPreview);
-  preview.addEventListener('canplay', ensureCamPreviewPlaying);
+  preview.addEventListener('resize', () => { camDiagLog('video-resize'); fitCamPreview('video-resize'); });
+  preview.addEventListener('canplay', () => { camDiagLog('canplay'); ensureCamPreviewPlaying(); });
+  preview.addEventListener('playing', () => camDiagLog('playing'));
   preview.addEventListener('stalled', reviveCamPreviewIfStalled);
   preview.addEventListener('waiting', ensureCamPreviewPlaying);
   document.addEventListener('visibilitychange', () => {

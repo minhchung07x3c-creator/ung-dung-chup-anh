@@ -2423,3 +2423,147 @@ body.app-doc-nguoc-phai main{padding-top:calc(6px + env(safe-area-inset-right))}
   opacity:0;pointer-events:none}
 #cam-native{display:grid;place-items:center;text-align:center;
   -webkit-tap-highlight-color:transparent;touch-action:manipulation}
+
+/* v80 ung vien CHO DUYET, CHUA UP (anh bao 25/12 camera ngang lan can):
+   chi doi bo cuc camera khi ngang. Goc loi v79: #cam-mode position:fixed
+   nam trong #cam-bottom co transform nen bi neo theo cot nut, nut chup de
+   mat chu VIDEO/ANH; nen gradient dai nut doc con sot thanh cot xam dai;
+   HDR neo giua chieu cao lo lung canh cot.
+   Bo cuc moi kieu Camera iPhone, hai cot ben tay cam:
+   cot ngoai sat mep: flash tren, nut chup giua, anh nho duoi;
+   cot trong: zoom doc tren, vien VIDEO/ANH doc, HDR, Xong duoi.
+   Nghieng nguoc (cam-ngang-phai) guong ca hai cot sang trai.
+   Doc giu nguyen tuyet doi; stream/chat luong/zoom/HDR logic khong doi. */
+@media (orientation:landscape) and (max-height:520px){
+  #camera{
+    --cam-edge-r:max(16px,env(safe-area-inset-right));
+    --cam-edge-l:max(16px,env(safe-area-inset-left));
+  }
+  /* Bo nen xam dai + transform neo cot cu; khung nut phu kin de neo
+     tung nut theo mep man that, vung trong cho ngon xuyen xuong preview. */
+  #cam-bottom{
+    left:0;right:0;top:0;bottom:0;width:auto;height:auto;
+    transform:none;background:none;padding:0;gap:0;
+    display:block;pointer-events:none;
+  }
+  #cam-controls,.cam-side{display:contents}
+  /* Cot ngoai ben tay cam (mac dinh phai) */
+  #cam-shutter{
+    position:absolute;right:var(--cam-edge-r);top:50%;
+    transform:translateY(-50%);width:68px;height:68px;
+  }
+  #cam-strip{
+    position:absolute;right:calc(var(--cam-edge-r) + 12px);bottom:14px;
+    width:44px;height:44px;
+  }
+  #cam-top,body.cam-ngang-phai #cam-top{padding-left:190px;padding-right:190px}
+  #cam-top-actions{
+    position:fixed;top:14px;right:calc(var(--cam-edge-r) + 12px);left:auto;
+  }
+  #cam-top-actions button{width:44px;height:44px}
+  /* Cot trong: zoom / mode doc / HDR / Xong, canh phai thang hang */
+  #cam-zoom{
+    position:absolute;right:calc(var(--cam-edge-r) + 84px);top:16px;
+    flex-direction:column;gap:4px;padding:4px;border-radius:26px;
+    background:rgba(28,28,30,.48)!important;
+  }
+  #cam-zoom button{min-width:38px;height:34px;font-size:13px}
+  #cam-mode{
+    position:absolute;right:calc(var(--cam-edge-r) + 84px);left:auto;
+    bottom:108px;transform:none;flex-direction:column;gap:2px;
+    padding:4px;border-radius:26px;background:rgba(28,28,30,.48);
+  }
+  #cam-mode button{padding:11px 14px;font-size:12px;min-height:40px}
+  #cam-native{
+    right:calc(var(--cam-edge-r) + 84px);left:auto;
+    top:auto!important;bottom:62px!important;transform:none;
+    min-width:64px;height:36px;
+  }
+  #cam-done{
+    position:absolute;right:calc(var(--cam-edge-r) + 84px);bottom:14px;
+    min-height:38px;padding:9px 16px;white-space:nowrap;
+  }
+  #cam-cancel-rec{
+    position:absolute;right:calc(var(--cam-edge-r) + 182px);bottom:14px;
+    min-height:38px;padding:9px 14px;white-space:nowrap;
+    background:rgba(28,28,30,.62);border-radius:999px;
+  }
+  /* Nghieng nguoc ben: guong hai cot sang trai, chu khong nguoc */
+  body.cam-ngang-phai #cam-bottom{left:0;right:0}
+  body.cam-ngang-phai #cam-shutter{right:auto;left:var(--cam-edge-l)}
+  body.cam-ngang-phai #cam-strip{right:auto;left:calc(var(--cam-edge-l) + 12px)}
+  body.cam-ngang-phai #cam-top-actions{right:auto;left:calc(var(--cam-edge-l) + 12px)}
+  body.cam-ngang-phai #cam-zoom,
+  body.cam-ngang-phai #cam-mode,
+  body.cam-ngang-phai #cam-native,
+  body.cam-ngang-phai #cam-done{
+    right:auto;left:calc(var(--cam-edge-l) + 84px);
+  }
+  body.cam-ngang-phai #cam-cancel-rec{
+    right:auto;left:calc(var(--cam-edge-l) + 182px);
+  }
+}
+/* Man ngang thap hon (may nho): thu gon cot trong de khong chong nhau */
+@media (orientation:landscape) and (max-height:380px){
+  #cam-zoom{top:10px;gap:2px;padding:3px}
+  #cam-zoom button{height:30px;min-width:36px;font-size:12px}
+  #cam-mode{bottom:100px}
+  #cam-mode button{padding:8px 12px;min-height:36px}
+  #cam-native{bottom:58px!important;height:34px}
+  #cam-done,#cam-cancel-rec{bottom:10px;min-height:36px}
+  #cam-strip{bottom:10px}
+  #cam-top-actions{top:10px}
+}
+
+/* NHAT KY CHAN DOAN TAM (25/12): nut + panel go sau khi tim ra goc loi
+   preview co. Chi them lop phu, khong doi bo cuc nut camera hien co. */
+#cam-diag-btn{
+  position:absolute;z-index:30;
+  left:max(12px,env(safe-area-inset-left));
+  top:calc(env(safe-area-inset-top) + 12px);
+  min-height:36px;padding:8px 12px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.45);
+  background:rgba(28,28,30,.62);color:#fff;
+  font:inherit;font-size:12px;font-weight:700;
+  pointer-events:auto;touch-action:manipulation;
+  -webkit-tap-highlight-color:transparent;
+}
+#cam-diag-panel{
+  position:absolute;z-index:31;
+  left:max(10px,env(safe-area-inset-left));
+  right:max(10px,env(safe-area-inset-right));
+  top:calc(env(safe-area-inset-top) + 56px);
+  bottom:calc(env(safe-area-inset-bottom) + 12px);
+  display:flex;flex-direction:column;gap:8px;
+  padding:12px;border-radius:16px;
+  background:rgba(10,12,18,.94);color:#e8f2ff;
+  border:1px solid rgba(255,255,255,.25);
+  pointer-events:auto;touch-action:pan-y;
+}
+#cam-diag-panel[hidden]{display:none!important}
+#cam-diag-head{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  font-size:14px;
+}
+#cam-diag-head button{
+  min-height:38px;padding:8px 12px;margin-left:8px;border-radius:999px;
+  border:1px solid rgba(255,255,255,.4);
+  background:rgba(255,255,255,.12);color:#fff;
+  font:inherit;font-size:12px;font-weight:700;
+  touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+}
+#cam-diag-text{
+  flex:1;min-height:0;overflow:auto;margin:0;
+  font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;
+  white-space:pre-wrap;word-break:break-all;
+  -webkit-overflow-scrolling:touch;user-select:text;
+}
+/* Ngang: nut o goc doi dien cot tay cam (mac dinh cot phai -> nut trai;
+   nghieng nguoc cot trai -> nut phai), khong chong flash/zoom/chup. */
+@media (orientation:landscape) and (max-height:520px){
+  #cam-diag-btn{top:12px}
+  body.cam-ngang-phai #cam-diag-btn{
+    left:auto;right:max(12px,env(safe-area-inset-right));
+  }
+  #cam-diag-panel{top:56px;bottom:10px}
+}
